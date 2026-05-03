@@ -1,0 +1,218 @@
+Project: Ethereum Bridge Security Orchestrator (v1)
+
+Goal: Build a backend API that:
+
+Accepts an Ethereum contract address.
+
+Resolves proxy → implementation via EIP‑1967 slots.
+
+Downloads verified Solidity source from Etherscan.
+
+Manages solc versions dynamically with solc-select.
+
+Runs Slither as a subprocess to get a JSON report.
+
+Extracts high‑risk snippets (functions using delegatecall, ecrecover, upgrade/admin hooks).
+
+Filters Slither findings to High/Medium impact only.
+
+Returns JSON with: address, implementation, filtered Slither output, and high_risk_snippets.
+
+Tech stack:
+
+Backend: Node.js + TypeScript (Express).
+
+Analyzer: Python script wrapping the slither CLI.
+
+Python deps via pip:
+slither-analyzer
+
+solc-select (for managing Solidity compiler versions)
+
+
+Expose a POST /scan endpoint.
+
+1. Proxy resolution (EIP‑1967)
+Implement an ImplementationResolver in the backend that:
+
+Takes an input Ethereum mainnet address.
+
+Reads the EIP‑1967 implementation storage slot on-chain:
+Slot = bytes32(uint256(keccak256("eip1967.proxy.implementation")) - 1)
+
+
+If that slot is non‑zero, treat the value as the implementation address.
+
+If zero, assume the original address is the implementation (for v1).
+
+Use an Ethereum JSON‑RPC endpoint (configurable via env var RPC_URL) to read storage and check code.
+
+2. Source fetching (Etherscan)
+Implement a SourceFetcher that:
+
+Uses an ETHERSCAN_API_KEY environment variable.
+
+Calls the Etherscan “get contract source” endpoint for the implementation address.
+
+Reads the SourceCode field:
+If it’s a plain Solidity string: treat it as a single file Contract.sol.
+
+If it looks like “Standard JSON Input” (often wrapped in extra curly braces {{...}}):
+Strip extra braces if needed.
+
+Parse the JSON.
+
+Reconstruct the directory structure and multiple Solidity files inside a temp folder, preserving filenames/paths from the JSON.
+
+
+
+Very important:
+
+For every scan, SourceFetcher must create a unique temporary directory under /tmp (e.g. /tmp/scan-<uuid>).
+
+Write only the Solidity files for that contract into this /tmp/scan-<uuid> directory (no Node.js files, no node_modules).
+
+Slither must be run inside this temp directory so it never analyzes the backend code.
+
+After the Slither report is read by the backend, delete the /tmp/scan-<uuid> directory to keep the environment clean.
+
+3. Compiler version handling (solc-select)
+Slither needs the correct Solidity compiler version:
+
+From the fetched source files, read the Solidity pragma version (e.g. pragma solidity ^0.8.19;).
+
+Normalize it to a concrete version string (e.g. 0.8.19).
+
+Before running Slither:
+Use solc-select install <version> if that version is not installed yet.
+
+Use solc-select use <version> to set it as the active compiler.
+
+
+Only after solc-select use <version> succeeds, run Slither in the /tmp/scan-<uuid> directory.
+
+This logic can live in the Python analyzer script or in a helper it calls.
+
+4. Python analyzer script (run_slither.py)
+Create a Python script that:
+
+Accepts the Solidity project directory path as an argument.
+
+Inspects the Solidity files to detect the pragma version, uses solc-select to install/use that version as described above.
+
+Runs:
+slither . --json slither-output.json
+in that directory.
+
+
+Writes the JSON to slither-output.json.
+
+Prints the JSON content to stdout so the Node backend can capture it.
+
+5. /scan endpoint (Node/TypeScript)
+Implement POST /scan with this behavior:
+
+Request:
+
+json
+{ "address": "0x123..." }
+Steps:
+
+Validate the address format.
+
+Use ImplementationResolver to resolve proxy → implementation.
+
+Use SourceFetcher to:
+Create a unique /tmp/scan-<uuid> directory.
+
+Fetch and reconstruct Solidity source for the implementation into that directory.
+
+
+Invoke run_slither.py via child_process.spawn or exec with the /tmp/scan-<uuid> path.
+
+Parse the JSON output into slither_raw.
+
+Filter slither_raw:
+Keep only findings where impact is "High" or "Medium".
+
+Drop "Informational" and "Low".
+
+Strip verbose source‑mapping data to reduce size (keep only filename + line range).
+
+
+Build high_risk_snippets by scanning the Solidity source files in /tmp/scan-<uuid> for any functions that:
+Contain delegatecall.
+
+Use ecrecover / on-chain signature verification.
+
+Are clearly upgrade/admin‑related (e.g. upgradeTo, upgradeImplementation, onlyOwner admin functions).
+Each snippet should include:
+```json
+{
+"type": "delegatecall" | "ecrecover" | "admin" | "upgrade",
+"function": "functionName",
+"file": "FileName.sol",
+"line_start": <number>,
+"line_end": <number>,
+"code": "full function code snippet"
+}
+```
+
+
+After Slither output is captured and snippets are extracted, delete the /tmp/scan-<uuid> directory to keep the environment clean.
+
+Response:
+
+json
+{
+  "address": "0xUserInput",
+  "implementation": "0xResolvedImplementation",
+  "network": "ethereum-mainnet",
+  "slither_raw": {
+    "results": {
+      "detectors": [ /* High/Medium only, trimmed */ ]
+    }
+  },
+  "high_risk_snippets": [
+    {
+      "type": "delegatecall",
+      "function": "upgradeImplementation",
+      "file": "Bridge.sol",
+      "line_start": 42,
+      "line_end": 68,
+      "code": "function upgradeImplementation(address newImpl) external onlyOwner { ... }"
+    },
+    {
+      "type": "ecrecover",
+      "function": "verifyMessage",
+      "file": "BridgeVerifier.sol",
+      "line_start": 10,
+      "line_end": 35,
+      "code": "function verifyMessage(bytes32 hash, bytes memory sig) internal view returns (bool) { ... }"
+    }
+  ]
+}
+6. Project setup & docs
+Use environment variables for:
+ETHERSCAN_API_KEY
+
+RPC_URL (Ethereum mainnet)
+
+
+Add basic logging and error handling for:
+Invalid/empty address.
+
+No verified source on Etherscan.
+
+solc-select or Slither failures.
+
+
+Add a README explaining:
+How to install Python deps (slither-analyzer, solc-select).
+
+How to set env vars.
+
+How to run the backend (e.g. npm install, npm run dev).
+
+
+Do not build the frontend yet. Focus on making /scan work end‑to‑end.
