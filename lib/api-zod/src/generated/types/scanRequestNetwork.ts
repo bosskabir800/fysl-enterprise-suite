@@ -13,4 +13,6 @@ export const ScanRequestNetwork = {
   "ethereum-mainnet": "ethereum-mainnet",
   "base-mainnet": "base-mainnet",
   "polygon-mainnet": "polygon-mainnet",
+  "arbitrum-mainnet": "arbitrum-mainnet",
+  "optimism-mainnet": "optimism-mainnet",
 } as const;

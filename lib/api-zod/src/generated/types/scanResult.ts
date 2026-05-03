@@ -6,6 +6,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { CertificateMetadata } from "./certificateMetadata";
+import type { FuzzingResult } from "./fuzzingResult";
 import type { HighRiskSnippet } from "./highRiskSnippet";
 import type { InvariantsResult } from "./invariantsResult";
 import type { OracleAnalysis } from "./oracleAnalysis";
@@ -26,6 +27,7 @@ export interface ScanResult {
   exploit_poc?: string | null;
   poc_verified?: boolean | null;
   invariants_result?: InvariantsResult | null;
+  fuzzing_result?: FuzzingResult | null;
   oracle_analysis?: OracleAnalysis | null;
   mica_report?: string | null;
   monitoring_bot_code?: string | null;

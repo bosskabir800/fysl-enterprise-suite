@@ -9,6 +9,7 @@
 export * from "./certificateAttribute";
 export * from "./certificateMetadata";
 export * from "./errorResponse";
+export * from "./fuzzingResult";
 export * from "./getRecentScansParams";
 export * from "./healthStatus";
 export * from "./highRiskSnippet";

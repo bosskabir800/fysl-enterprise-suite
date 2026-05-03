@@ -26,6 +26,8 @@ export const scansTable = pgTable("scans", {
   zk_assessment: text("zk_assessment"),
   zk_keywords: text("zk_keywords"),
   certificate_metadata: text("certificate_metadata"),
+  // Chain-Agnostic Fuzzer
+  fuzzing_result: text("fuzzing_result"),
   created_at: timestamp("created_at").defaultNow().notNull(),
 });
 

@@ -16,6 +16,8 @@ export const ScanRequestNetwork = {
   "ethereum-mainnet": "ethereum-mainnet",
   "base-mainnet": "base-mainnet",
   "polygon-mainnet": "polygon-mainnet",
+  "arbitrum-mainnet": "arbitrum-mainnet",
+  "optimism-mainnet": "optimism-mainnet",
 } as const;
 
 export interface ScanRequest {
@@ -118,6 +120,17 @@ export interface InvariantsResult {
   formal_specs?: string;
 }
 
+export interface FuzzingResult {
+  ran: boolean;
+  passed?: boolean | null;
+  runs: number;
+  failedInvariant?: string | null;
+  counterexample?: string | null;
+  revertReason?: string | null;
+  rawOutput: string;
+  error?: string | null;
+}
+
 export type StorageCollisionIssue =
   (typeof StorageCollisionIssue)[keyof typeof StorageCollisionIssue];
 
@@ -205,6 +218,7 @@ export interface ScanResult {
   exploit_poc?: string | null;
   poc_verified?: boolean | null;
   invariants_result?: InvariantsResult | null;
+  fuzzing_result?: FuzzingResult | null;
   oracle_analysis?: OracleAnalysis | null;
   mica_report?: string | null;
   monitoring_bot_code?: string | null;

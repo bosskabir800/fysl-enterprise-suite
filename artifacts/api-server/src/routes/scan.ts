@@ -11,6 +11,7 @@ import { generateMicaReport } from "../services/complianceService.js";
 import { generateMonitoringBot } from "../services/monitoringService.js";
 import { analyzeOracles } from "../services/oracleAuditService.js";
 import { verifyExploitPoC } from "../services/verificationRunner.js";
+import { runFuzzing, type FuzzingResult } from "../services/fuzzingRunner.js";
 import { computeTrustScore } from "../services/trustScoreService.js";
 import { extractStorageLayout, compareLayouts, type StorageCollisionReport } from "../services/storageService.js";
 import { analyzeZkPatterns, type ZkDetectionResult } from "../services/zkDetectorService.js";
@@ -67,6 +68,7 @@ router.post("/scan", async (req: Request, res: Response) => {
         security_report: cached.security_report, exploit_poc: cached.exploit_poc ?? null,
         poc_verified: cached.poc_verified ?? null,
         invariants_result: parse<InvariantsResult>(cached.invariants),
+        fuzzing_result: parse<FuzzingResult>(cached.fuzzing_result),
         oracle_analysis: parse(cached.oracle_analysis),
         mica_report: cached.mica_report ?? null,
         monitoring_bot_code: cached.monitoring_bot_code ?? null,
@@ -99,13 +101,12 @@ router.post("/scan", async (req: Request, res: Response) => {
     ]);
     log.info({ snippets: highRiskSnippets.length, zkFound: zkResult.hasZkPatterns }, "Phase 1 complete");
 
-    // Capture code hash
     const codeHash = await getBytecodeHash(implementation, chainCfg.rpcUrl);
 
     await cleanupTmpDir(tmpDir);
     tmpDir = null;
 
-    // --- Storage comparison: find previous scan with different implementation ---
+    // --- Storage comparison ---
     let storageCollisionReport: StorageCollisionReport | null = null;
     if (storageLayout) {
       try {
@@ -117,7 +118,6 @@ router.post("/scan", async (req: Request, res: Response) => {
         if (prevScan?.storage_layout) {
           const prevLayout = JSON.parse(prevScan.storage_layout) as typeof storageLayout;
           if (prevScan.implementation.toLowerCase() !== implementation.toLowerCase()) {
-            // Different implementation = proxy upgrade detected → check for collisions
             storageCollisionReport = compareLayouts(storageLayout, prevLayout);
             log.info({ hasCollisions: storageCollisionReport.hasCollisions }, "Storage layout comparison complete");
           }
@@ -155,13 +155,17 @@ router.post("/scan", async (req: Request, res: Response) => {
     [auditSettled, exploitSettled, invariantsSettled, micaSettled, monitoringSettled, oracleSettled]
       .forEach((s, i) => { if (s.status === "rejected") log.warn({ err: s.reason, service: i }, "AI service failed"); });
 
-    // --- Phase 3: Forge verification ---
-    let pocVerified: boolean | null = null;
-    if (poc) {
-      const vr = await verifyExploitPoC(poc, chainCfg.rpcUrl).catch(() => ({ verified: null as boolean | null }));
-      pocVerified = vr.verified;
-      log.info({ pocVerified }, "PoC verification result");
-    }
+    // --- Phase 3: Forge verification + Fuzzing (parallel) ---
+    const [pocVerified, fuzzingResult] = await Promise.all([
+      poc
+        ? verifyExploitPoC(poc, chainCfg.rpcUrl).then(r => r.verified).catch(() => null as boolean | null)
+        : Promise.resolve(null as boolean | null),
+      runFuzzing(normalizedAddress, chainCfg.rpcUrl, invariants, highRiskSnippets).catch(
+        (): FuzzingResult => ({ ran: false, passed: null, runs: 0, failedInvariant: null, counterexample: null, revertReason: null, rawOutput: "", error: "Fuzzing crashed" })
+      ),
+    ]);
+
+    log.info({ pocVerified, fuzzingRan: fuzzingResult.ran, fuzzingPassed: fuzzingResult.passed }, "Phase 3 complete");
 
     // --- Trust Score & Certificate ---
     const detectors = (slitherRaw as { results?: { detectors?: unknown[] } })?.results?.detectors ?? [];
@@ -169,6 +173,7 @@ router.post("/scan", async (req: Request, res: Response) => {
 
     const { total: trustScore } = computeTrustScore({
       poc: !!poc, pocVerified, formalSpecs: !!invariants?.formal_specs,
+      fuzzingPassed: fuzzingResult.ran ? fuzzingResult.passed : null,
       micaReport: !!micaReport, monitoringBot: !!monitoringBot,
       oracleAnalysis, quantumScore: quantumScore ?? null,
       highFindingCount: highFindings.length,
@@ -183,7 +188,7 @@ router.post("/scan", async (req: Request, res: Response) => {
       auditDate: now.toISOString(),
     });
 
-    log.info({ trustScore, zkFound: zkResult.hasZkPatterns }, "All phases complete");
+    log.info({ trustScore, zkFound: zkResult.hasZkPatterns, fuzzingPassed: fuzzingResult.passed }, "All phases complete");
 
     // --- Persist ---
     let createdAt = now;
@@ -206,6 +211,7 @@ router.post("/scan", async (req: Request, res: Response) => {
         zk_assessment: zkResult.assessment ?? null,
         zk_keywords: zkResult.detectedKeywords.length > 0 ? JSON.stringify(zkResult.detectedKeywords) : null,
         certificate_metadata: JSON.stringify(certificate),
+        fuzzing_result: JSON.stringify(fuzzingResult),
       }).returning({ id: scansTable.id, created_at: scansTable.created_at });
       log.info({ id: inserted.id }, "Scan persisted");
       createdAt = inserted.created_at;
@@ -217,6 +223,7 @@ router.post("/scan", async (req: Request, res: Response) => {
       slither_raw: slitherRaw, high_risk_snippets: highRiskSnippets,
       security_report: securityReport, exploit_poc: poc ?? null,
       poc_verified: pocVerified, invariants_result: invariants ?? null,
+      fuzzing_result: fuzzingResult,
       oracle_analysis: oracleAnalysis ?? null, mica_report: micaReport ?? null,
       monitoring_bot_code: monitoringBot ?? null,
       storage_collision_report: storageCollisionReport,

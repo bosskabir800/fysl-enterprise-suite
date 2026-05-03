@@ -134,7 +134,12 @@ components:
           type: string
         network:
           type: string
-          enum: [ethereum-mainnet, base-mainnet, polygon-mainnet]
+          enum:
+            - ethereum-mainnet
+            - base-mainnet
+            - polygon-mainnet
+            - arbitrum-mainnet
+            - optimism-mainnet
           default: ethereum-mainnet
       required: [address]
 
@@ -236,6 +241,32 @@ components:
         formal_specs:
           type: string
       required: [hasCircuitBreaker, erc7265Detected, rateLimitDetected, invariants]
+
+    FuzzingResult:
+      type: object
+      properties:
+        ran:
+          type: boolean
+        passed:
+          type: boolean
+          nullable: true
+        runs:
+          type: integer
+        failedInvariant:
+          type: string
+          nullable: true
+        counterexample:
+          type: string
+          nullable: true
+        revertReason:
+          type: string
+          nullable: true
+        rawOutput:
+          type: string
+        error:
+          type: string
+          nullable: true
+      required: [ran, runs, rawOutput]
 
     StorageCollision:
       type: object
@@ -373,6 +404,9 @@ components:
           nullable: true
         invariants_result:
           $ref: "#/components/schemas/InvariantsResult"
+          nullable: true
+        fuzzing_result:
+          $ref: "#/components/schemas/FuzzingResult"
           nullable: true
         oracle_analysis:
           $ref: "#/components/schemas/OracleAnalysis"

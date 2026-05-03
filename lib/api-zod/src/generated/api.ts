@@ -16,7 +16,13 @@ export const scanContractBodyNetworkDefault = `ethereum-mainnet`;
 export const ScanContractBody = zod.object({
   address: zod.string(),
   network: zod
-    .enum(["ethereum-mainnet", "base-mainnet", "polygon-mainnet"])
+    .enum([
+      "ethereum-mainnet",
+      "base-mainnet",
+      "polygon-mainnet",
+      "arbitrum-mainnet",
+      "optimism-mainnet",
+    ])
     .default(scanContractBodyNetworkDefault),
 });
 
@@ -99,6 +105,18 @@ export const ScanContractResponse = zod.object({
         }),
       ),
       formal_specs: zod.string().optional(),
+    })
+    .nullish(),
+  fuzzing_result: zod
+    .object({
+      ran: zod.boolean(),
+      passed: zod.boolean().nullish(),
+      runs: zod.number(),
+      failedInvariant: zod.string().nullish(),
+      counterexample: zod.string().nullish(),
+      revertReason: zod.string().nullish(),
+      rawOutput: zod.string(),
+      error: zod.string().nullish(),
     })
     .nullish(),
   oracle_analysis: zod
