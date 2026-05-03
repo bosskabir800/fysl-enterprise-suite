@@ -7,6 +7,7 @@
  */
 import type { HighRiskSnippet } from "./highRiskSnippet";
 import type { InvariantsResult } from "./invariantsResult";
+import type { OracleAnalysis } from "./oracleAnalysis";
 import type { SlitherRaw } from "./slitherRaw";
 
 export interface ScanResult {
@@ -19,14 +20,23 @@ export interface ScanResult {
    * @maximum 100
    */
   quantum_score?: number;
+  /**
+   * Audit depth and verification completeness score
+   * @minimum 0
+   * @maximum 100
+   */
+  trust_score?: number;
+  /** SHA-256 of the live bytecode at scan time */
+  code_hash?: string | null;
   slither_raw: SlitherRaw;
   high_risk_snippets: HighRiskSnippet[];
   security_report: string;
   exploit_poc?: string | null;
+  /** true=forge test PASSED, false=FAILED, null=not run */
+  poc_verified?: boolean | null;
   invariants_result?: InvariantsResult | null;
-  /** MiCA Article 81 regulatory compliance assessment */
+  oracle_analysis?: OracleAnalysis | null;
   mica_report?: string | null;
-  /** Forta detection bot TypeScript source */
   monitoring_bot_code?: string | null;
   created_at?: Date;
 }

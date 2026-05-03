@@ -13,6 +13,7 @@ export interface Invariant {
   description: string;
   type: InvariantType;
   severity: InvariantSeverity;
-  /** Certora Verification Language specification for this invariant */
   cvl?: string;
+  /** True if invariant survived AI property simulation */
+  ai_verified?: boolean;
 }

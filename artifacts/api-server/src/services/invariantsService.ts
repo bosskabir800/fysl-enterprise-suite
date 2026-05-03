@@ -7,6 +7,7 @@ export interface Invariant {
   type: "erc-7265" | "rate-limit" | "supply-cap" | "access-control" | "tvl-guard" | "custom";
   severity: "critical" | "high" | "medium" | "info";
   cvl?: string;
+  ai_verified?: boolean;
 }
 
 export interface InvariantsResult {
@@ -28,32 +29,31 @@ Analyze the provided smart contract scan data and return a single JSON object:
   "invariants": [
     {
       "name": "short invariant name",
-      "description": "must-always-be-true statement (e.g. 'Total supply must never exceed 1,000,000,000 tokens')",
+      "description": "must-always-be-true statement",
       "type": "erc-7265" | "rate-limit" | "supply-cap" | "access-control" | "tvl-guard" | "custom",
       "severity": "critical" | "high" | "medium" | "info",
-      "cvl": "Certora CVL rule for this invariant (see format below)"
+      "cvl": "Certora CVL rule for this invariant (3-8 lines)",
+      "ai_verified": boolean — set true if this property provably holds based on the source code analysis (e.g., it is enforced by a require or modifier), false if it SHOULD hold but you cannot verify it holds from code alone
     }
   ],
-  "formal_specs": "complete .spec CVL file combining all rules"
+  "formal_specs": "complete .spec CVL file"
 }
 
-Detection rules:
-- "erc7265Detected": true if the contract implements ICircuitBreaker, onTokenInflow/onTokenOutflow, or ERC-7265
-- "rateLimitDetected": true if there are cooldowns, block-based rate limits, or per-epoch transfer caps
-- "hasCircuitBreaker": true if erc7265Detected OR rateLimitDetected
-- If High findings exist AND no circuit breaker → mark at least one invariant "critical"
-
-CVL format for each invariant's "cvl" field (brief, 3-8 lines):
+CVL format per invariant's cvl field:
 invariant <InvariantName>(env e)
     <condition>
-    { <optional preserved_by block> }
+    { preserved by { <function>: { <precondition>; } } }
 
-The "formal_specs" field must be a complete, compilable .spec file:
-- Start with: methods { ... } block declaring contract functions
-- Include: ghost variables if needed for tracking state
-- Include: all invariant rules from the invariants array
-- Include: at least one rule { ... } block per invariant as a fallback check
-- End with: a summary comment listing all verified properties
+The formal_specs field must be a complete compilable .spec file:
+- methods { } block declaring contract functions
+- ghost variables if needed
+- All invariant rules
+- At least one rule { } per invariant as a check
+- Summary comment listing all verified properties
+
+For "ai_verified":
+- true = the code actively enforces this via require/modifier/check
+- false = the invariant should hold but relies on external assumptions
 
 Generate 3-8 specific, falsifiable invariants. Respond ONLY with the JSON object.`;
 
@@ -70,7 +70,7 @@ export async function analyzeInvariants(scanData: {
   slither_raw: unknown;
   high_risk_snippets: unknown[];
 }): Promise<InvariantsResult> {
-  logger.info({ address: scanData.address }, "Analyzing economic invariants + generating CVL specs");
+  logger.info({ address: scanData.address }, "Analyzing invariants + CVL + AI property simulation");
 
   const message = await anthropic.messages.create({
     model: "claude-sonnet-4-6",
@@ -79,24 +79,21 @@ export async function analyzeInvariants(scanData: {
     messages: [
       {
         role: "user",
-        content: `Analyze for invariants and generate CVL formal specs:\n\n${JSON.stringify(scanData, null, 2)}`,
+        content: `Analyze for invariants, generate CVL specs, and verify each invariant:\n\n${JSON.stringify(scanData, null, 2)}`,
       },
     ],
   });
 
   const block = message.content[0];
   if (!block || block.type !== "text") {
-    logger.warn({ address: scanData.address }, "Invariants analysis returned unexpected format");
+    logger.warn({ address: scanData.address }, "Invariants returned unexpected format");
     return EMPTY_RESULT;
   }
 
   try {
     const text = block.text.trim().replace(/^```json\s*/i, "").replace(/```\s*$/, "").trim();
     const parsed = JSON.parse(text) as InvariantsResult;
-    logger.info(
-      { address: scanData.address, count: parsed.invariants?.length ?? 0 },
-      "Invariants + CVL specs generated"
-    );
+    logger.info({ address: scanData.address, count: parsed.invariants?.length ?? 0 }, "Invariants + CVL generated");
     return parsed;
   } catch {
     logger.warn({ address: scanData.address }, "Failed to parse invariants JSON");

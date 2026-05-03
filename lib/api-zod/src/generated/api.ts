@@ -15,7 +15,7 @@ export const HealthCheckResponse = zod.object({
 });
 
 /**
- * @summary Scan an Ethereum-compatible contract for vulnerabilities
+ * @summary Scan a contract — full Elite 2026 pipeline
  */
 export const scanContractBodyNetworkDefault = `ethereum-mainnet`;
 
@@ -29,6 +29,9 @@ export const ScanContractBody = zod.object({
 export const scanContractResponseQuantumScoreMin = 0;
 export const scanContractResponseQuantumScoreMax = 100;
 
+export const scanContractResponseTrustScoreMin = 0;
+export const scanContractResponseTrustScoreMax = 100;
+
 export const ScanContractResponse = zod.object({
   address: zod.string(),
   implementation: zod.string(),
@@ -39,6 +42,16 @@ export const ScanContractResponse = zod.object({
     .min(scanContractResponseQuantumScoreMin)
     .max(scanContractResponseQuantumScoreMax)
     .optional(),
+  trust_score: zod
+    .number()
+    .min(scanContractResponseTrustScoreMin)
+    .max(scanContractResponseTrustScoreMax)
+    .optional()
+    .describe("Audit depth and verification completeness score"),
+  code_hash: zod
+    .string()
+    .nullish()
+    .describe("SHA-256 of the live bytecode at scan time"),
   slither_raw: zod.object({
     results: zod
       .object({
@@ -86,6 +99,10 @@ export const ScanContractResponse = zod.object({
   ),
   security_report: zod.string(),
   exploit_poc: zod.string().nullish(),
+  poc_verified: zod
+    .boolean()
+    .nullish()
+    .describe("true=forge test PASSED, false=FAILED, null=not run"),
   invariants_result: zod
     .object({
       hasCircuitBreaker: zod.boolean(),
@@ -104,28 +121,35 @@ export const ScanContractResponse = zod.object({
             "custom",
           ]),
           severity: zod.enum(["critical", "high", "medium", "info"]),
-          cvl: zod
-            .string()
+          cvl: zod.string().optional(),
+          ai_verified: zod
+            .boolean()
             .optional()
-            .describe(
-              "Certora Verification Language specification for this invariant",
-            ),
+            .describe("True if invariant survived AI property simulation"),
         }),
       ),
-      formal_specs: zod
-        .string()
-        .optional()
-        .describe("Full Certora CVL specification file"),
+      formal_specs: zod.string().optional(),
     })
     .nullish(),
-  mica_report: zod
-    .string()
-    .nullish()
-    .describe("MiCA Article 81 regulatory compliance assessment"),
-  monitoring_bot_code: zod
-    .string()
-    .nullish()
-    .describe("Forta detection bot TypeScript source"),
+  oracle_analysis: zod
+    .object({
+      oraclesDetected: zod.array(zod.string()),
+      usesSpotPrice: zod.boolean(),
+      usesTwap: zod.boolean(),
+      usesChainlink: zod.boolean(),
+      flashLoanRisk: zod.enum(["critical", "high", "medium", "low", "none"]),
+      flashLoanScenario: zod
+        .string()
+        .optional()
+        .describe(
+          "Narrative of what happens in a 90% flash loan price collapse",
+        ),
+      vulnerableFunctions: zod.array(zod.string()),
+      recommendations: zod.array(zod.string()),
+    })
+    .nullish(),
+  mica_report: zod.string().nullish(),
+  monitoring_bot_code: zod.string().nullish(),
   created_at: zod.coerce.date().optional(),
 });
 
@@ -146,6 +170,9 @@ export const GetRecentScansQueryParams = zod.object({
 export const getRecentScansResponseQuantumScoreMin = 0;
 export const getRecentScansResponseQuantumScoreMax = 100;
 
+export const getRecentScansResponseTrustScoreMin = 0;
+export const getRecentScansResponseTrustScoreMax = 100;
+
 export const GetRecentScansResponseItem = zod.object({
   id: zod.number(),
   address: zod.string(),
@@ -159,6 +186,34 @@ export const GetRecentScansResponseItem = zod.object({
     .min(getRecentScansResponseQuantumScoreMin)
     .max(getRecentScansResponseQuantumScoreMax)
     .optional(),
+  trust_score: zod
+    .number()
+    .min(getRecentScansResponseTrustScoreMin)
+    .max(getRecentScansResponseTrustScoreMax)
+    .optional(),
   created_at: zod.coerce.date(),
 });
 export const GetRecentScansResponse = zod.array(GetRecentScansResponseItem);
+
+/**
+ * @summary Compare stored scan state against live on-chain bytecode
+ */
+export const LiveCheckQueryParams = zod.object({
+  addr: zod.coerce.string(),
+  network: zod.coerce.string(),
+  stored_impl: zod.coerce.string().optional(),
+  stored_hash: zod.coerce.string().optional(),
+});
+
+export const LiveCheckResponse = zod.object({
+  address: zod.string(),
+  network: zod.string(),
+  current_impl: zod.string(),
+  impl_changed: zod.boolean(),
+  code_changed: zod.boolean(),
+  current_hash: zod.string(),
+  stored_impl: zod.string().nullish(),
+  stored_hash: zod.string().nullish(),
+  status: zod.enum(["live", "outdated", "upgraded", "error"]),
+  checked_at: zod.coerce.date(),
+});

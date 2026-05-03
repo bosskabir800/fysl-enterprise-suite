@@ -19,5 +19,10 @@ export interface RecentScan {
    * @maximum 100
    */
   quantum_score?: number;
+  /**
+   * @minimum 0
+   * @maximum 100
+   */
+  trust_score?: number;
   created_at: Date;
 }

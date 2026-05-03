@@ -106,8 +106,9 @@ export interface Invariant {
   description: string;
   type: InvariantType;
   severity: InvariantSeverity;
-  /** Certora Verification Language specification for this invariant */
   cvl?: string;
+  /** True if invariant survived AI property simulation */
+  ai_verified?: boolean;
 }
 
 export interface InvariantsResult {
@@ -115,8 +116,30 @@ export interface InvariantsResult {
   erc7265Detected: boolean;
   rateLimitDetected: boolean;
   invariants: Invariant[];
-  /** Full Certora CVL specification file */
   formal_specs?: string;
+}
+
+export type OracleAnalysisFlashLoanRisk =
+  (typeof OracleAnalysisFlashLoanRisk)[keyof typeof OracleAnalysisFlashLoanRisk];
+
+export const OracleAnalysisFlashLoanRisk = {
+  critical: "critical",
+  high: "high",
+  medium: "medium",
+  low: "low",
+  none: "none",
+} as const;
+
+export interface OracleAnalysis {
+  oraclesDetected: string[];
+  usesSpotPrice: boolean;
+  usesTwap: boolean;
+  usesChainlink: boolean;
+  flashLoanRisk: OracleAnalysisFlashLoanRisk;
+  /** Narrative of what happens in a 90% flash loan price collapse */
+  flashLoanScenario?: string;
+  vulnerableFunctions: string[];
+  recommendations: string[];
 }
 
 export interface ScanResult {
@@ -129,16 +152,48 @@ export interface ScanResult {
    * @maximum 100
    */
   quantum_score?: number;
+  /**
+   * Audit depth and verification completeness score
+   * @minimum 0
+   * @maximum 100
+   */
+  trust_score?: number;
+  /** SHA-256 of the live bytecode at scan time */
+  code_hash?: string | null;
   slither_raw: SlitherRaw;
   high_risk_snippets: HighRiskSnippet[];
   security_report: string;
   exploit_poc?: string | null;
+  /** true=forge test PASSED, false=FAILED, null=not run */
+  poc_verified?: boolean | null;
   invariants_result?: InvariantsResult | null;
-  /** MiCA Article 81 regulatory compliance assessment */
+  oracle_analysis?: OracleAnalysis | null;
   mica_report?: string | null;
-  /** Forta detection bot TypeScript source */
   monitoring_bot_code?: string | null;
   created_at?: string;
+}
+
+export type LiveCheckResultStatus =
+  (typeof LiveCheckResultStatus)[keyof typeof LiveCheckResultStatus];
+
+export const LiveCheckResultStatus = {
+  live: "live",
+  outdated: "outdated",
+  upgraded: "upgraded",
+  error: "error",
+} as const;
+
+export interface LiveCheckResult {
+  address: string;
+  network: string;
+  current_impl: string;
+  impl_changed: boolean;
+  code_changed: boolean;
+  current_hash: string;
+  stored_impl?: string | null;
+  stored_hash?: string | null;
+  status: LiveCheckResultStatus;
+  checked_at: string;
 }
 
 export interface RecentScan {
@@ -154,6 +209,11 @@ export interface RecentScan {
    * @maximum 100
    */
   quantum_score?: number;
+  /**
+   * @minimum 0
+   * @maximum 100
+   */
+  trust_score?: number;
   created_at: string;
 }
 
@@ -167,4 +227,11 @@ export type GetRecentScansParams = {
    * @maximum 20
    */
   limit?: number;
+};
+
+export type LiveCheckParams = {
+  addr: string;
+  network: string;
+  stored_impl?: string;
+  stored_hash?: string;
 };

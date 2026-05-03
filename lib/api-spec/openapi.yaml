@@ -9,9 +9,7 @@ servers:
     description: Base API path
 tags:
   - name: health
-    description: Health operations
   - name: scan
-    description: Smart contract security scanning
 paths:
   /healthz:
     get:
@@ -29,7 +27,7 @@ paths:
     post:
       operationId: scanContract
       tags: [scan]
-      summary: Scan an Ethereum-compatible contract for vulnerabilities
+      summary: Scan a contract — full Elite 2026 pipeline
       requestBody:
         required: true
         content:
@@ -38,7 +36,7 @@ paths:
               $ref: "#/components/schemas/ScanRequest"
       responses:
         "200":
-          description: Scan completed (may be cached)
+          description: Scan result (may be cached)
           content:
             application/json:
               schema:
@@ -89,6 +87,43 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/RecentScan"
+  /live-check:
+    get:
+      operationId: liveCheck
+      tags: [scan]
+      summary: Compare stored scan state against live on-chain bytecode
+      parameters:
+        - in: query
+          name: addr
+          required: true
+          schema:
+            type: string
+        - in: query
+          name: network
+          required: true
+          schema:
+            type: string
+        - in: query
+          name: stored_impl
+          schema:
+            type: string
+        - in: query
+          name: stored_hash
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Live state comparison result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LiveCheckResult"
+        "400":
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
 components:
   schemas:
     HealthStatus:
@@ -188,7 +223,9 @@ components:
           enum: [critical, high, medium, info]
         cvl:
           type: string
-          description: Certora Verification Language specification for this invariant
+        ai_verified:
+          type: boolean
+          description: True if invariant survived AI property simulation
       required: [name, description, type, severity]
 
     InvariantsResult:
@@ -206,8 +243,36 @@ components:
             $ref: "#/components/schemas/Invariant"
         formal_specs:
           type: string
-          description: Full Certora CVL specification file
       required: [hasCircuitBreaker, erc7265Detected, rateLimitDetected, invariants]
+
+    OracleAnalysis:
+      type: object
+      properties:
+        oraclesDetected:
+          type: array
+          items:
+            type: string
+        usesSpotPrice:
+          type: boolean
+        usesTwap:
+          type: boolean
+        usesChainlink:
+          type: boolean
+        flashLoanRisk:
+          type: string
+          enum: [critical, high, medium, low, none]
+        flashLoanScenario:
+          type: string
+          description: Narrative of what happens in a 90% flash loan price collapse
+        vulnerableFunctions:
+          type: array
+          items:
+            type: string
+        recommendations:
+          type: array
+          items:
+            type: string
+      required: [oraclesDetected, usesSpotPrice, usesTwap, usesChainlink, flashLoanRisk, vulnerableFunctions, recommendations]
 
     ScanResult:
       type: object
@@ -224,6 +289,15 @@ components:
           type: integer
           minimum: 0
           maximum: 100
+        trust_score:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: Audit depth and verification completeness score
+        code_hash:
+          type: string
+          nullable: true
+          description: SHA-256 of the live bytecode at scan time
         slither_raw:
           $ref: "#/components/schemas/SlitherRaw"
         high_risk_snippets:
@@ -235,21 +309,55 @@ components:
         exploit_poc:
           type: string
           nullable: true
+        poc_verified:
+          type: boolean
+          nullable: true
+          description: "true=forge test PASSED, false=FAILED, null=not run"
         invariants_result:
           $ref: "#/components/schemas/InvariantsResult"
+          nullable: true
+        oracle_analysis:
+          $ref: "#/components/schemas/OracleAnalysis"
           nullable: true
         mica_report:
           type: string
           nullable: true
-          description: MiCA Article 81 regulatory compliance assessment
         monitoring_bot_code:
           type: string
           nullable: true
-          description: Forta detection bot TypeScript source
         created_at:
           type: string
           format: date-time
       required: [address, implementation, network, slither_raw, high_risk_snippets, security_report]
+
+    LiveCheckResult:
+      type: object
+      properties:
+        address:
+          type: string
+        network:
+          type: string
+        current_impl:
+          type: string
+        impl_changed:
+          type: boolean
+        code_changed:
+          type: boolean
+        current_hash:
+          type: string
+        stored_impl:
+          type: string
+          nullable: true
+        stored_hash:
+          type: string
+          nullable: true
+        status:
+          type: string
+          enum: [live, outdated, upgraded, error]
+        checked_at:
+          type: string
+          format: date-time
+      required: [address, network, current_impl, impl_changed, code_changed, current_hash, status, checked_at]
 
     RecentScan:
       type: object
@@ -269,6 +377,10 @@ components:
         snippet_count:
           type: integer
         quantum_score:
+          type: integer
+          minimum: 0
+          maximum: 100
+        trust_score:
           type: integer
           minimum: 0
           maximum: 100

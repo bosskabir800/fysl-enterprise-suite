@@ -20,6 +20,8 @@ import type {
   ErrorResponse,
   GetRecentScansParams,
   HealthStatus,
+  LiveCheckParams,
+  LiveCheckResult,
   RecentScan,
   ScanRequest,
   ScanResult,
@@ -110,7 +112,7 @@ export function useHealthCheck<
 }
 
 /**
- * @summary Scan an Ethereum-compatible contract for vulnerabilities
+ * @summary Scan a contract — full Elite 2026 pipeline
  */
 export const getScanContractUrl = () => {
   return `/api/scan`;
@@ -173,7 +175,7 @@ export type ScanContractMutationBody = BodyType<ScanRequest>;
 export type ScanContractMutationError = ErrorType<ErrorResponse>;
 
 /**
- * @summary Scan an Ethereum-compatible contract for vulnerabilities
+ * @summary Scan a contract — full Elite 2026 pipeline
  */
 export const useScanContract = <
   TError = ErrorType<ErrorResponse>,
@@ -281,6 +283,100 @@ export function useGetRecentScans<
   },
 ): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
   const queryOptions = getGetRecentScansQueryOptions(params, options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+/**
+ * @summary Compare stored scan state against live on-chain bytecode
+ */
+export const getLiveCheckUrl = (params: LiveCheckParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/live-check?${stringifiedParams}`
+    : `/api/live-check`;
+};
+
+export const liveCheck = async (
+  params: LiveCheckParams,
+  options?: RequestInit,
+): Promise<LiveCheckResult> => {
+  return customFetch<LiveCheckResult>(getLiveCheckUrl(params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getLiveCheckQueryKey = (params?: LiveCheckParams) => {
+  return [`/api/live-check`, ...(params ? [params] : [])] as const;
+};
+
+export const getLiveCheckQueryOptions = <
+  TData = Awaited<ReturnType<typeof liveCheck>>,
+  TError = ErrorType<ErrorResponse>,
+>(
+  params: LiveCheckParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof liveCheck>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getLiveCheckQueryKey(params);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof liveCheck>>> = ({
+    signal,
+  }) => liveCheck(params, { signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof liveCheck>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type LiveCheckQueryResult = NonNullable<
+  Awaited<ReturnType<typeof liveCheck>>
+>;
+export type LiveCheckQueryError = ErrorType<ErrorResponse>;
+
+/**
+ * @summary Compare stored scan state against live on-chain bytecode
+ */
+
+export function useLiveCheck<
+  TData = Awaited<ReturnType<typeof liveCheck>>,
+  TError = ErrorType<ErrorResponse>,
+>(
+  params: LiveCheckParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof liveCheck>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getLiveCheckQueryOptions(params, options);
 
   const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
     queryKey: QueryKey;
