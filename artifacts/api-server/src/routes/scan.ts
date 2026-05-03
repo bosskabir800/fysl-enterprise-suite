@@ -3,6 +3,7 @@ import { resolveImplementation } from "../lib/implementationResolver.js";
 import { fetchSource, cleanupTmpDir } from "../lib/sourceFetcher.js";
 import { runSlither, filterDetectors } from "../lib/slitherRunner.js";
 import { extractHighRiskSnippets } from "../lib/snippetExtractor.js";
+import { generateAuditReport, type ScanResults } from "../services/reportService.js";
 
 const router: IRouter = Router();
 
@@ -44,16 +45,33 @@ router.post("/scan", async (req: Request, res: Response) => {
     // 5. Extract high-risk snippets
     const highRiskSnippets = await extractHighRiskSnippets(tmpDir);
 
-    // 6. Clean up
+    // 6. Clean up temp dir
     await cleanupTmpDir(tmpDir);
     tmpDir = null;
 
-    res.json({
+    const scanResults: ScanResults = {
       address: normalizedAddress,
       implementation,
       network: "ethereum-mainnet",
       slither_raw: filteredSlither,
       high_risk_snippets: highRiskSnippets,
+    };
+
+    // 7. Generate AI audit report — resilient: never block the response if AI fails
+    let securityReport: string;
+    try {
+      securityReport = await generateAuditReport(scanResults);
+    } catch (aiErr) {
+      const aiMessage = aiErr instanceof Error ? aiErr.message : String(aiErr);
+      log.warn({ err: aiErr }, "AI report generation failed, returning raw scan data");
+      securityReport =
+        `> **Note:** The AI-generated security report was skipped due to an error: ${aiMessage}\n\n` +
+        `Raw scan data is available in the \`slither_raw\` and \`high_risk_snippets\` fields above.`;
+    }
+
+    res.json({
+      ...scanResults,
+      security_report: securityReport,
     });
   } catch (err) {
     // Always clean up on error
@@ -64,7 +82,6 @@ router.post("/scan", async (req: Request, res: Response) => {
     const message = err instanceof Error ? err.message : String(err);
     log.error({ err, address: normalizedAddress }, "Scan failed");
 
-    // Translate known error types to meaningful HTTP status codes
     if (
       message.includes("No verified source") ||
       message.includes("Etherscan returned no verified source")
