@@ -1,4 +1,4 @@
-modules = ["nodejs-24"]
+modules = ["nodejs-24", "python-3.11"]
 
 [deployment]
 router = "application"
@@ -26,3 +26,12 @@ externalPort = 8080
 [[ports]]
 localPort = 8081
 externalPort = 80
+
+[userenv]
+
+[userenv.shared]
+ETHERSCAN_API_KEY = "WR69SIRGAEQT7AM923H8M28GQJJQVQQBJ7"
+
+[nix]
+channel = "stable-25_05"
+packages = ["solc"]
