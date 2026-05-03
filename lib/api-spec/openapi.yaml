@@ -34,7 +34,7 @@ paths:
       description: >
         Resolves proxy→implementation via EIP-1967, fetches verified Solidity
         source from Etherscan, runs Slither static analysis, extracts high-risk
-        snippets, and generates an AI audit report.
+        snippets, and generates an AI audit report. Results are cached for 24h.
       requestBody:
         required: true
         content:
@@ -43,7 +43,7 @@ paths:
               $ref: "#/components/schemas/ScanRequest"
       responses:
         "200":
-          description: Scan completed successfully
+          description: Scan completed successfully (may be cached)
           content:
             application/json:
               schema:
@@ -72,6 +72,29 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
+  /recent:
+    get:
+      operationId: getRecentScans
+      tags: [scan]
+      summary: Get recent scans
+      description: Returns the last N completed scans from the database.
+      parameters:
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            default: 5
+            minimum: 1
+            maximum: 20
+      responses:
+        "200":
+          description: List of recent scans
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/RecentScan"
 components:
   schemas:
     HealthStatus:
@@ -174,6 +197,9 @@ components:
           type: string
         network:
           type: string
+        cached:
+          type: boolean
+          description: True if this result was served from the cache
         slither_raw:
           $ref: "#/components/schemas/SlitherRaw"
         high_risk_snippets:
@@ -183,6 +209,9 @@ components:
         security_report:
           type: string
           description: AI-generated Markdown audit report
+        created_at:
+          type: string
+          format: date-time
       required:
         - address
         - implementation
@@ -190,6 +219,36 @@ components:
         - slither_raw
         - high_risk_snippets
         - security_report
+
+    RecentScan:
+      type: object
+      properties:
+        id:
+          type: integer
+        address:
+          type: string
+        network:
+          type: string
+        implementation:
+          type: string
+        high_finding_count:
+          type: integer
+        medium_finding_count:
+          type: integer
+        snippet_count:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+      required:
+        - id
+        - address
+        - network
+        - implementation
+        - high_finding_count
+        - medium_finding_count
+        - snippet_count
+        - created_at
 
     ErrorResponse:
       type: object

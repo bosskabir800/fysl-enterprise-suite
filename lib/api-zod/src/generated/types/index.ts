@@ -7,9 +7,11 @@
  */
 
 export * from "./errorResponse";
+export * from "./getRecentScansParams";
 export * from "./healthStatus";
 export * from "./highRiskSnippet";
 export * from "./highRiskSnippetType";
+export * from "./recentScan";
 export * from "./scanRequest";
 export * from "./scanResult";
 export * from "./slitherDetector";

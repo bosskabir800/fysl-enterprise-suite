@@ -1,8 +1,21 @@
-import { useState } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useScanContract } from "@workspace/api-client-react";
-import { ScanResult } from "@workspace/api-client-react/src/generated/api.schemas";
-import { Shield, ShieldAlert, TerminalSquare, AlertTriangle } from "lucide-react";
+import {
+  useScanContract,
+  useGetRecentScans,
+  getGetRecentScansQueryKey,
+} from "@workspace/api-client-react";
+import { ScanResult, RecentScan } from "@workspace/api-client-react/src/generated/api.schemas";
+import {
+  Shield,
+  ShieldAlert,
+  TerminalSquare,
+  AlertTriangle,
+  Clock,
+  Link,
+  Database,
+  Zap,
+} from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
@@ -23,6 +36,112 @@ const scanSchema = z.object({
   address: z.string().regex(/^0x[a-fA-F0-9]{40}$/, "Invalid Ethereum contract address"),
 });
 
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+
+function shortAddr(addr: string) {
+  return `${addr.slice(0, 6)}...${addr.slice(-4)}`;
+}
+
+function timeAgo(iso: string) {
+  const diff = Date.now() - new Date(iso).getTime();
+  const mins = Math.floor(diff / 60000);
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  return `${Math.floor(hrs / 24)}d ago`;
+}
+
+function getPermalinkUrl(address: string) {
+  const base = window.location.origin + window.location.pathname;
+  return `${base}?addr=${address}`;
+}
+
+// ─── Recent Audits Gallery ────────────────────────────────────────────────────
+
+function RecentAuditsGallery({ onSelect }: { onSelect: (addr: string) => void }) {
+  const { data: recent, isLoading } = useGetRecentScans(
+    { limit: 5 },
+    { query: { queryKey: getGetRecentScansQueryKey({ limit: 5 }), refetchOnWindowFocus: false } }
+  );
+
+  if (isLoading) {
+    return (
+      <div className="w-full max-w-5xl mt-2">
+        <div className="flex items-center gap-2 mb-3">
+          <Clock className="w-4 h-4 text-muted-foreground" />
+          <span className="text-xs text-muted-foreground uppercase tracking-widest">Recent Audits</span>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
+          {[...Array(5)].map((_, i) => (
+            <div key={i} className="h-20 bg-card border border-border animate-pulse" />
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  if (!recent || recent.length === 0) return null;
+
+  return (
+    <motion.div
+      className="w-full max-w-5xl mt-2"
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ delay: 0.2 }}
+    >
+      <div className="flex items-center gap-2 mb-3">
+        <Clock className="w-4 h-4 text-muted-foreground" />
+        <span className="text-xs text-muted-foreground uppercase tracking-widest">Recent Audits</span>
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
+        {(recent as RecentScan[]).map((scan) => {
+          const hasHigh = scan.high_finding_count > 0;
+          const hasMed = scan.medium_finding_count > 0;
+          const riskColor = hasHigh
+            ? "border-destructive/50 hover:border-destructive"
+            : hasMed
+            ? "border-amber-500/40 hover:border-amber-500"
+            : "border-border hover:border-primary";
+
+          return (
+            <button
+              key={scan.id}
+              onClick={() => onSelect(scan.address)}
+              className={`group text-left p-3 bg-card border ${riskColor} transition-all duration-150 focus:outline-none focus:ring-1 focus:ring-primary`}
+              data-testid={`recent-scan-${scan.id}`}
+            >
+              <div className="font-mono text-xs text-primary font-bold mb-1 group-hover:underline">
+                {shortAddr(scan.address)}
+              </div>
+              <div className="flex gap-1 flex-wrap mb-1">
+                {scan.high_finding_count > 0 && (
+                  <span className="text-[10px] text-destructive font-bold">
+                    {scan.high_finding_count}H
+                  </span>
+                )}
+                {scan.medium_finding_count > 0 && (
+                  <span className="text-[10px] text-amber-500 font-bold">
+                    {scan.medium_finding_count}M
+                  </span>
+                )}
+                {scan.snippet_count > 0 && (
+                  <span className="text-[10px] text-muted-foreground">
+                    {scan.snippet_count} snippets
+                  </span>
+                )}
+              </div>
+              <div className="text-[10px] text-muted-foreground">{timeAgo(scan.created_at)}</div>
+            </button>
+          );
+        })}
+      </div>
+    </motion.div>
+  );
+}
+
+// ─── Main App Content ─────────────────────────────────────────────────────────
+
 function AppContent() {
   const [scanResult, setScanResult] = useState<ScanResult | null>(null);
 
@@ -33,27 +152,58 @@ function AppContent() {
     defaultValues: { address: "" },
   });
 
+  const runScan = useCallback(
+    (address: string) => {
+      setScanResult(null);
+      form.setValue("address", address);
+      scanMutation.mutate(
+        { data: { address } },
+        {
+          onSuccess: (data) => {
+            setScanResult(data);
+            // update URL for permalink without navigation
+            const url = new URL(window.location.href);
+            url.searchParams.set("addr", address);
+            window.history.replaceState({}, "", url.toString());
+            // invalidate recent scans so the gallery refreshes
+            queryClient.invalidateQueries({ queryKey: getGetRecentScansQueryKey({ limit: 5 }) });
+          },
+        }
+      );
+    },
+    [form, scanMutation]
+  );
+
   const onSubmit = (values: z.infer<typeof scanSchema>) => {
-    setScanResult(null);
-    scanMutation.mutate(
-      { data: { address: values.address } },
-      {
-        onSuccess: (data) => {
-          setScanResult(data);
-        },
-      }
-    );
+    runScan(values.address.trim().toLowerCase());
   };
 
+  // Permalink: auto-trigger scan from ?addr= query param on mount
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const addr = params.get("addr");
+    if (addr && /^0x[a-fA-F0-9]{40}$/i.test(addr)) {
+      runScan(addr.toLowerCase());
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const isScanning = scanMutation.isPending;
+
+  const copyPermalink = () => {
+    const addr = form.getValues("address");
+    if (addr) navigator.clipboard.writeText(getPermalinkUrl(addr));
+  };
 
   return (
     <div className="min-h-screen w-full bg-background text-foreground font-mono flex flex-col items-center p-4 sm:p-8">
       {/* Header */}
-      <header className="w-full max-w-5xl mb-12 mt-8 flex flex-col items-center justify-center text-center">
+      <header className="w-full max-w-5xl mb-10 mt-8 flex flex-col items-center justify-center text-center">
         <div className="flex items-center gap-3 mb-4">
           <TerminalSquare className="w-8 h-8 text-primary" />
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-primary uppercase">SECURITY_AUDITOR_TERMINAL</h1>
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-primary uppercase">
+            SECURITY_AUDITOR_TERMINAL
+          </h1>
         </div>
         <p className="text-muted-foreground text-sm max-w-xl">
           Advanced smart contract vulnerability scanning. Automated Slither analysis, proxy resolution, and AI threat modeling.
@@ -61,7 +211,7 @@ function AppContent() {
       </header>
 
       {/* Main Container */}
-      <main className="w-full max-w-5xl flex flex-col gap-8">
+      <main className="w-full max-w-5xl flex flex-col gap-6">
 
         {/* Scan Form */}
         <Card className="border-border bg-card shadow-lg">
@@ -101,6 +251,11 @@ function AppContent() {
             </Form>
           </CardContent>
         </Card>
+
+        {/* Recent Audits Gallery */}
+        {!isScanning && !scanResult && (
+          <RecentAuditsGallery onSelect={(addr) => runScan(addr)} />
+        )}
 
         {/* Loading / Error / Results */}
         <AnimatePresence mode="wait">
@@ -159,6 +314,38 @@ function AppContent() {
               className="flex flex-col gap-6"
               data-testid="results-dashboard"
             >
+              {/* Result header bar */}
+              <div className="flex items-center justify-between flex-wrap gap-2 border-b border-border pb-3">
+                <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                  {scanResult.cached ? (
+                    <>
+                      <Database className="w-3.5 h-3.5 text-primary" />
+                      <span className="text-primary">Served from cache</span>
+                      {scanResult.created_at && (
+                        <span>· scanned {timeAgo(scanResult.created_at)}</span>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <Zap className="w-3.5 h-3.5 text-primary" />
+                      <span className="text-primary">Live scan complete</span>
+                      {scanResult.created_at && (
+                        <span>· {new Date(scanResult.created_at).toLocaleTimeString()}</span>
+                      )}
+                    </>
+                  )}
+                </div>
+                <button
+                  onClick={copyPermalink}
+                  className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-primary transition-colors"
+                  data-testid="button-copy-permalink"
+                  title="Copy permalink to clipboard"
+                >
+                  <Link className="w-3.5 h-3.5" />
+                  Copy permalink
+                </button>
+              </div>
+
               {/* Metadata & Summary Grid */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <Card className="col-span-1 md:col-span-2 border-border bg-card rounded-none">
@@ -171,12 +358,12 @@ function AppContent() {
                       </div>
                       <div className="flex justify-between items-center">
                         <span className="text-muted-foreground">Address:</span>
-                        <span className="text-foreground break-all ml-4" data-testid="text-address">{scanResult.address}</span>
+                        <span className="text-foreground break-all ml-4 font-mono text-xs" data-testid="text-address">{scanResult.address}</span>
                       </div>
                       {scanResult.implementation && scanResult.implementation !== scanResult.address && (
                         <div className="flex justify-between items-center">
                           <span className="text-muted-foreground">Implementation:</span>
-                          <span className="text-foreground break-all ml-4" data-testid="text-implementation">{scanResult.implementation}</span>
+                          <span className="text-foreground break-all ml-4 font-mono text-xs" data-testid="text-implementation">{scanResult.implementation}</span>
                         </div>
                       )}
                     </div>
@@ -214,6 +401,7 @@ function AppContent() {
                     <div className="flex items-center gap-2 mb-6 border-b border-border pb-2">
                       <AlertTriangle className="w-4 h-4 text-primary" />
                       <h3 className="text-sm text-muted-foreground uppercase tracking-widest">Slither Analysis</h3>
+                      <span className="ml-auto text-xs text-muted-foreground">{scanResult.slither_raw.results.detectors.length} findings</span>
                     </div>
                     <Accordion type="multiple" className="w-full">
                       {scanResult.slither_raw.results.detectors.map((detector, i) => {

@@ -12,8 +12,11 @@ export interface ScanResult {
   address: string;
   implementation: string;
   network: string;
+  /** True if this result was served from the cache */
+  cached?: boolean;
   slither_raw: SlitherRaw;
   high_risk_snippets: HighRiskSnippet[];
   /** AI-generated Markdown audit report */
   security_report: string;
+  created_at?: Date;
 }

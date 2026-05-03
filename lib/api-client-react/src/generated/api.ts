@@ -18,7 +18,9 @@ import type {
 
 import type {
   ErrorResponse,
+  GetRecentScansParams,
   HealthStatus,
+  RecentScan,
   ScanRequest,
   ScanResult,
 } from "./api.schemas";
@@ -109,7 +111,7 @@ export function useHealthCheck<
 }
 
 /**
- * Resolves proxy→implementation via EIP-1967, fetches verified Solidity source from Etherscan, runs Slither static analysis, extracts high-risk snippets, and generates an AI audit report.
+ * Resolves proxy→implementation via EIP-1967, fetches verified Solidity source from Etherscan, runs Slither static analysis, extracts high-risk snippets, and generates an AI audit report. Results are cached for 24h.
 
  * @summary Scan an Ethereum contract for vulnerabilities
  */
@@ -195,3 +197,98 @@ export const useScanContract = <
 > => {
   return useMutation(getScanContractMutationOptions(options));
 };
+
+/**
+ * Returns the last N completed scans from the database.
+ * @summary Get recent scans
+ */
+export const getGetRecentScansUrl = (params?: GetRecentScansParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/recent?${stringifiedParams}`
+    : `/api/recent`;
+};
+
+export const getRecentScans = async (
+  params?: GetRecentScansParams,
+  options?: RequestInit,
+): Promise<RecentScan[]> => {
+  return customFetch<RecentScan[]>(getGetRecentScansUrl(params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetRecentScansQueryKey = (params?: GetRecentScansParams) => {
+  return [`/api/recent`, ...(params ? [params] : [])] as const;
+};
+
+export const getGetRecentScansQueryOptions = <
+  TData = Awaited<ReturnType<typeof getRecentScans>>,
+  TError = ErrorType<unknown>,
+>(
+  params?: GetRecentScansParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof getRecentScans>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getGetRecentScansQueryKey(params);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof getRecentScans>>> = ({
+    signal,
+  }) => getRecentScans(params, { signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof getRecentScans>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type GetRecentScansQueryResult = NonNullable<
+  Awaited<ReturnType<typeof getRecentScans>>
+>;
+export type GetRecentScansQueryError = ErrorType<unknown>;
+
+/**
+ * @summary Get recent scans
+ */
+
+export function useGetRecentScans<
+  TData = Awaited<ReturnType<typeof getRecentScans>>,
+  TError = ErrorType<unknown>,
+>(
+  params?: GetRecentScansParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof getRecentScans>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getGetRecentScansQueryOptions(params, options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}

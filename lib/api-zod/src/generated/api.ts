@@ -16,7 +16,7 @@ export const HealthCheckResponse = zod.object({
 });
 
 /**
- * Resolves proxy→implementation via EIP-1967, fetches verified Solidity source from Etherscan, runs Slither static analysis, extracts high-risk snippets, and generates an AI audit report.
+ * Resolves proxy→implementation via EIP-1967, fetches verified Solidity source from Etherscan, runs Slither static analysis, extracts high-risk snippets, and generates an AI audit report. Results are cached for 24h.
 
  * @summary Scan an Ethereum contract for vulnerabilities
  */
@@ -30,6 +30,10 @@ export const ScanContractResponse = zod.object({
   address: zod.string(),
   implementation: zod.string(),
   network: zod.string(),
+  cached: zod
+    .boolean()
+    .optional()
+    .describe("True if this result was served from the cache"),
   slither_raw: zod.object({
     results: zod
       .object({
@@ -76,4 +80,32 @@ export const ScanContractResponse = zod.object({
     }),
   ),
   security_report: zod.string().describe("AI-generated Markdown audit report"),
+  created_at: zod.coerce.date().optional(),
 });
+
+/**
+ * Returns the last N completed scans from the database.
+ * @summary Get recent scans
+ */
+export const getRecentScansQueryLimitDefault = 5;
+export const getRecentScansQueryLimitMax = 20;
+
+export const GetRecentScansQueryParams = zod.object({
+  limit: zod.coerce
+    .number()
+    .min(1)
+    .max(getRecentScansQueryLimitMax)
+    .default(getRecentScansQueryLimitDefault),
+});
+
+export const GetRecentScansResponseItem = zod.object({
+  id: zod.number(),
+  address: zod.string(),
+  network: zod.string(),
+  implementation: zod.string(),
+  high_finding_count: zod.number(),
+  medium_finding_count: zod.number(),
+  snippet_count: zod.number(),
+  created_at: zod.coerce.date(),
+});
+export const GetRecentScansResponse = zod.array(GetRecentScansResponseItem);

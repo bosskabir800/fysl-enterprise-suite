@@ -4,11 +4,16 @@ import { fetchSource, cleanupTmpDir } from "../lib/sourceFetcher.js";
 import { runSlither, filterDetectors } from "../lib/slitherRunner.js";
 import { extractHighRiskSnippets } from "../lib/snippetExtractor.js";
 import { generateAuditReport, type ScanResults } from "../services/reportService.js";
+import { db } from "@workspace/db";
+import { scansTable } from "@workspace/db";
+import { eq, and, gte, desc } from "drizzle-orm";
 
 const router: IRouter = Router();
 
 const ETH_ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
+const CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 
+// POST /scan — with 24h cache
 router.post("/scan", async (req: Request, res: Response) => {
   const log = req.log;
   const { address } = req.body as { address?: string };
@@ -21,7 +26,42 @@ router.post("/scan", async (req: Request, res: Response) => {
   }
 
   const normalizedAddress = address.trim().toLowerCase();
+  const network = "ethereum-mainnet";
   log.info({ address: normalizedAddress }, "Starting scan");
+
+  // --- Cache lookup (fail-open: if DB errors, continue with live scan) ---
+  try {
+    const cutoff = new Date(Date.now() - CACHE_TTL_MS);
+    const [cached] = await db
+      .select()
+      .from(scansTable)
+      .where(
+        and(
+          eq(scansTable.address, normalizedAddress),
+          eq(scansTable.network, network),
+          gte(scansTable.created_at, cutoff)
+        )
+      )
+      .orderBy(desc(scansTable.created_at))
+      .limit(1);
+
+    if (cached) {
+      log.info({ address: normalizedAddress, id: cached.id }, "Returning cached scan result");
+      res.json({
+        address: cached.address,
+        implementation: cached.implementation,
+        network: cached.network,
+        cached: true,
+        slither_raw: cached.slither_results,
+        high_risk_snippets: cached.high_risk_snippets,
+        security_report: cached.security_report,
+        created_at: cached.created_at.toISOString(),
+      });
+      return;
+    }
+  } catch (dbErr) {
+    log.warn({ err: dbErr }, "DB cache lookup failed, proceeding with live scan");
+  }
 
   let tmpDir: string | null = null;
 
@@ -44,15 +84,17 @@ router.post("/scan", async (req: Request, res: Response) => {
 
     // 5. Extract high-risk snippets
     const highRiskSnippets = await extractHighRiskSnippets(tmpDir);
+    log.info({ count: highRiskSnippets.length }, "Extracted high-risk snippets");
 
     // 6. Clean up temp dir
     await cleanupTmpDir(tmpDir);
     tmpDir = null;
+    log.info({ tmpDir: dir }, "Cleaned up temp directory");
 
     const scanResults: ScanResults = {
       address: normalizedAddress,
       implementation,
-      network: "ethereum-mainnet",
+      network,
       slither_raw: filteredSlither,
       high_risk_snippets: highRiskSnippets,
     };
@@ -61,6 +103,7 @@ router.post("/scan", async (req: Request, res: Response) => {
     let securityReport: string;
     try {
       securityReport = await generateAuditReport(scanResults);
+      log.info({ address: normalizedAddress }, "AI audit report generated");
     } catch (aiErr) {
       const aiMessage = aiErr instanceof Error ? aiErr.message : String(aiErr);
       log.warn({ err: aiErr }, "AI report generation failed, returning raw scan data");
@@ -69,12 +112,33 @@ router.post("/scan", async (req: Request, res: Response) => {
         `Raw scan data is available in the \`slither_raw\` and \`high_risk_snippets\` fields above.`;
     }
 
+    // 8. Persist to DB (fail-open)
+    let createdAt = new Date();
+    try {
+      const [inserted] = await db
+        .insert(scansTable)
+        .values({
+          address: normalizedAddress,
+          network,
+          implementation,
+          slither_results: filteredSlither as object,
+          high_risk_snippets: highRiskSnippets as object[],
+          security_report: securityReport,
+        })
+        .returning({ id: scansTable.id, created_at: scansTable.created_at });
+      log.info({ id: inserted.id }, "Scan persisted to database");
+      createdAt = inserted.created_at;
+    } catch (dbErr) {
+      log.warn({ err: dbErr }, "Failed to persist scan to database, returning result anyway");
+    }
+
     res.json({
       ...scanResults,
+      cached: false,
       security_report: securityReport,
+      created_at: createdAt.toISOString(),
     });
   } catch (err) {
-    // Always clean up on error
     if (tmpDir) {
       await cleanupTmpDir(tmpDir).catch(() => undefined);
     }
@@ -89,10 +153,7 @@ router.post("/scan", async (req: Request, res: Response) => {
       res.status(404).json({ error: message });
       return;
     }
-    if (
-      message.includes("ETHERSCAN_API_KEY") ||
-      message.includes("RPC_URL")
-    ) {
+    if (message.includes("ETHERSCAN_API_KEY") || message.includes("RPC_URL")) {
       res.status(503).json({ error: "Server misconfiguration: " + message });
       return;
     }

@@ -75,12 +75,34 @@ export interface ScanResult {
   address: string;
   implementation: string;
   network: string;
+  /** True if this result was served from the cache */
+  cached?: boolean;
   slither_raw: SlitherRaw;
   high_risk_snippets: HighRiskSnippet[];
   /** AI-generated Markdown audit report */
   security_report: string;
+  created_at?: string;
+}
+
+export interface RecentScan {
+  id: number;
+  address: string;
+  network: string;
+  implementation: string;
+  high_finding_count: number;
+  medium_finding_count: number;
+  snippet_count: number;
+  created_at: string;
 }
 
 export interface ErrorResponse {
   error: string;
 }
+
+export type GetRecentScansParams = {
+  /**
+   * @minimum 1
+   * @maximum 20
+   */
+  limit?: number;
+};

@@ -1,0 +1,18 @@
+import { pgTable, serial, text, jsonb, timestamp, integer } from "drizzle-orm/pg-core";
+import { createInsertSchema } from "drizzle-zod";
+import { z } from "zod/v4";
+
+export const scansTable = pgTable("scans", {
+  id: serial("id").primaryKey(),
+  address: text("address").notNull(),
+  network: text("network").notNull(),
+  implementation: text("implementation").notNull(),
+  slither_results: jsonb("slither_results").notNull(),
+  high_risk_snippets: jsonb("high_risk_snippets").notNull(),
+  security_report: text("security_report").notNull(),
+  created_at: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const insertScanSchema = createInsertSchema(scansTable).omit({ id: true, created_at: true });
+export type InsertScan = z.infer<typeof insertScanSchema>;
+export type Scan = typeof scansTable.$inferSelect;

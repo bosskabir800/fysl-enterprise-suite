@@ -35,7 +35,7 @@ A full-stack smart contract security auditor. Backend scans Ethereum contracts v
 ## API Endpoints
 
 ### `POST /api/scan`
-Scans an Ethereum contract address for security vulnerabilities. Takes ~30-60s.
+Scans an Ethereum contract address for vulnerabilities. Checks DB cache first (24h TTL). Takes ~30-60s on cache miss.
 
 **Request:** `{ "address": "0x..." }`
 
@@ -45,11 +45,16 @@ Scans an Ethereum contract address for security vulnerabilities. Takes ~30-60s.
   "address": "0x...",
   "implementation": "0x...",
   "network": "ethereum-mainnet",
+  "cached": false,
   "slither_raw": { "results": { "detectors": [...] } },
   "high_risk_snippets": [ /* delegatecall, ecrecover, admin, upgrade functions */ ],
-  "security_report": "## AI-generated markdown audit report..."
+  "security_report": "## AI-generated markdown audit report...",
+  "created_at": "2026-05-03T02:44:10.000Z"
 }
 ```
+
+### `GET /api/recent?limit=5`
+Returns the last N scans (max 20) with pre-computed finding counts. Used for the Recent Audits gallery.
 
 ### `GET /api/healthz`
 Returns `{ "status": "ok" }`.
@@ -71,7 +76,10 @@ Returns `{ "status": "ok" }`.
 ### Frontend (`artifacts/auditor-ui/src/`)
 
 Single-page app (`App.tsx`). States: idle → loading (animated progress) → results dashboard.
-Results dashboard shows: contract metadata, risk summary counts, Slither findings accordion, high-risk code snippets, AI markdown report.
+- **Permalink support**: `?addr=0x...` on load auto-triggers a scan.
+- **Recent Audits gallery**: shows last 5 scans from DB (color-coded by severity). Click to re-scan.
+- **Results bar**: shows cache/live status, timestamp, and a "Copy permalink" button.
+- Results dashboard: contract metadata, risk summary counts, Slither findings accordion, high-risk code snippets, AI markdown report.
 
 ### Shared Libraries
 
