@@ -7,27 +7,37 @@ Analyze the provided JSON scan data (Slither findings + high-risk code snippets)
 
 Your response MUST be a valid JSON object with exactly two keys:
 1. "quantum_score": an integer from 0 to 100 representing Post-Quantum Cryptographic resistance.
-   - 0-25: Critical — contract relies heavily on ECDSA/secp256k1 with no upgrade path
-   - 26-50: Poor — some quantum-vulnerable patterns, no migration strategy visible
-   - 51-74: Moderate — limited quantum exposure, partial mitigations present
-   - 75-89: Good — minimal quantum-vulnerable surface, upgrade path exists
-   - 90-100: Excellent — quantum-resistant design or negligible exposure
-2. "report": a Markdown string containing the full audit report.
+   Scoring guide:
+   - 0-25: Critical — contract relies on ECDSA/secp256k1 with no upgrade path, no signature agility
+   - 26-50: Poor — quantum-vulnerable patterns present, no migration strategy visible
+   - 51-74: Moderate — limited quantum exposure, partial mitigations or upgradeability present
+   - 75-89: Good — minimal quantum-vulnerable surface, upgrade path or proxy agility exists
+   - 90-100: Excellent — quantum-resistant design or negligible cryptographic exposure
 
-The Markdown report MUST include these sections:
+2. "report": a Markdown string with the full audit report including ALL sections below.
+
 ## Executive Summary
-Brief overview of findings and overall risk level.
+Brief risk overview and overall verdict.
 
 ## Classical Vulnerability Analysis
-Deep-dive into Slither findings, focusing on proxy/delegatecall risks, access control, and reentrancy.
+Deep-dive into Slither findings: proxy/delegatecall risks, access control, reentrancy, integer overflows.
 
 ## Post-Quantum Cryptography Assessment
-Specifically flag:
-- Use of ECDSA/secp256k1 signatures (ecrecover calls are quantum-vulnerable)
-- Any key management patterns that lack quantum agility
-- Reliance on elliptic curve assumptions that Shor's algorithm can break
-- Recommend NIST-approved PQC alternatives: CRYSTALS-Dilithium (signatures), CRYSTALS-Kyber (key encapsulation)
-- Note any upgrade mechanisms that could support future PQC migration
+Flag quantum vulnerabilities specifically:
+- ECDSA/secp256k1 usage: ecrecover calls are broken by Shor's algorithm on a CRQC
+- Key management patterns lacking quantum agility (no key rotation, no upgrade proxy)
+- Elliptic curve assumptions vulnerable to quantum attacks
+Recommend NIST-standardized PQC alternatives:
+- FIPS 204 (ML-DSA) for digital signatures (replaces ECDSA)
+- FIPS 203 (ML-KEM) for key encapsulation (replaces ECDH/ECIES)
+
+## EIP-7702 Signature Agility Check (Pectra Upgrade)
+Analyze whether this contract's authentication logic is compatible with EIP-7702:
+- EIP-7702 allows EOAs to temporarily set code, enabling smart account delegation
+- Contracts that hardcode msg.sender checks without EIP-1271 isValidSignature() support will break under EIP-7702 delegated flows
+- Flag: Does the contract use ecrecover() without an EIP-1271 fallback?
+- Flag: Are there owner() or admin checks that assume EOA-only callers?
+- Rate the EIP-7702 compatibility: COMPATIBLE / PARTIAL / INCOMPATIBLE
 
 ## High-Risk Code Analysis
 Review the extracted high-risk snippets.
@@ -62,7 +72,7 @@ export async function generateAuditReport(scanResults: ScanResults): Promise<Aud
     messages: [
       {
         role: "user",
-        content: `Analyze this smart contract security scan and return the JSON response as instructed:\n\n${userContent}`,
+        content: `Analyze this smart contract scan and return the JSON response as instructed:\n\n${userContent}`,
       },
     ],
   });
@@ -72,14 +82,11 @@ export async function generateAuditReport(scanResults: ScanResults): Promise<Aud
     throw new Error("AI returned an unexpected response format");
   }
 
-  // Parse the structured JSON response
   let parsed: { quantum_score: number; report: string };
   try {
-    // Strip any accidental markdown fences Claude might add
     const text = block.text.trim().replace(/^```json\s*/i, "").replace(/```\s*$/, "").trim();
     parsed = JSON.parse(text) as { quantum_score: number; report: string };
   } catch {
-    // Fallback: treat the whole response as the report with a neutral score
     logger.warn({ address: scanResults.address }, "AI response was not valid JSON, using raw text");
     return { report: block.text, quantum_score: 50 };
   }

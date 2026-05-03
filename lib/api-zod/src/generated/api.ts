@@ -16,8 +16,6 @@ export const HealthCheckResponse = zod.object({
 });
 
 /**
- * Resolves proxy→implementation via EIP-1967, fetches verified Solidity source from Etherscan V2, runs Slither static analysis, extracts high-risk snippets, generates an AI audit report with quantum resistance scoring. Results are cached per (address, network) pair for 24h.
-
  * @summary Scan an Ethereum-compatible contract for vulnerabilities
  */
 export const scanContractBodyNetworkDefault = `ethereum-mainnet`;
@@ -41,18 +39,12 @@ export const ScanContractResponse = zod.object({
   address: zod.string(),
   implementation: zod.string(),
   network: zod.string(),
-  cached: zod
-    .boolean()
-    .optional()
-    .describe("True if this result was served from the cache"),
+  cached: zod.boolean().optional(),
   quantum_score: zod
     .number()
     .min(scanContractResponseQuantumScoreMin)
     .max(scanContractResponseQuantumScoreMax)
-    .optional()
-    .describe(
-      "Post-quantum cryptography resistance score (0=vulnerable, 100=fully resistant)",
-    ),
+    .optional(),
   slither_raw: zod.object({
     results: zod
       .object({
@@ -98,14 +90,40 @@ export const ScanContractResponse = zod.object({
       code: zod.string(),
     }),
   ),
-  security_report: zod
+  security_report: zod.string(),
+  exploit_poc: zod
     .string()
-    .describe("AI-generated Markdown audit report with PQC analysis"),
+    .nullish()
+    .describe(
+      "Foundry Solidity test file targeting High-severity vulnerabilities",
+    ),
+  invariants_result: zod
+    .object({
+      hasCircuitBreaker: zod.boolean(),
+      erc7265Detected: zod.boolean(),
+      rateLimitDetected: zod.boolean(),
+      invariants: zod.array(
+        zod.object({
+          name: zod.string(),
+          description: zod.string(),
+          type: zod.enum([
+            "erc-7265",
+            "rate-limit",
+            "supply-cap",
+            "access-control",
+            "tvl-guard",
+            "custom",
+          ]),
+          severity: zod.enum(["critical", "high", "medium", "info"]),
+        }),
+      ),
+    })
+    .nullish()
+    .describe("Economic invariants and circuit breaker analysis"),
   created_at: zod.coerce.date().optional(),
 });
 
 /**
- * Returns the last N completed scans from the database.
  * @summary Get recent scans
  */
 export const getRecentScansQueryLimitDefault = 5;

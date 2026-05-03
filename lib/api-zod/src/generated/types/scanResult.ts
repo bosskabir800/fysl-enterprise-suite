@@ -6,23 +6,25 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { HighRiskSnippet } from "./highRiskSnippet";
+import type { InvariantsResult } from "./invariantsResult";
 import type { SlitherRaw } from "./slitherRaw";
 
 export interface ScanResult {
   address: string;
   implementation: string;
   network: string;
-  /** True if this result was served from the cache */
   cached?: boolean;
   /**
-   * Post-quantum cryptography resistance score (0=vulnerable, 100=fully resistant)
    * @minimum 0
    * @maximum 100
    */
   quantum_score?: number;
   slither_raw: SlitherRaw;
   high_risk_snippets: HighRiskSnippet[];
-  /** AI-generated Markdown audit report with PQC analysis */
   security_report: string;
+  /** Foundry Solidity test file targeting High-severity vulnerabilities */
+  exploit_poc?: string | null;
+  /** Economic invariants and circuit breaker analysis */
+  invariants_result?: InvariantsResult | null;
   created_at?: Date;
 }

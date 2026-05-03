@@ -111,8 +111,6 @@ export function useHealthCheck<
 }
 
 /**
- * Resolves proxy→implementation via EIP-1967, fetches verified Solidity source from Etherscan V2, runs Slither static analysis, extracts high-risk snippets, generates an AI audit report with quantum resistance scoring. Results are cached per (address, network) pair for 24h.
-
  * @summary Scan an Ethereum-compatible contract for vulnerabilities
  */
 export const getScanContractUrl = () => {
@@ -199,7 +197,6 @@ export const useScanContract = <
 };
 
 /**
- * Returns the last N completed scans from the database.
  * @summary Get recent scans
  */
 export const getGetRecentScansUrl = (params?: GetRecentScansParams) => {

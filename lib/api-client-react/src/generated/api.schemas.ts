@@ -85,22 +85,58 @@ export interface HighRiskSnippet {
   code: string;
 }
 
+export type InvariantType = (typeof InvariantType)[keyof typeof InvariantType];
+
+export const InvariantType = {
+  "erc-7265": "erc-7265",
+  "rate-limit": "rate-limit",
+  "supply-cap": "supply-cap",
+  "access-control": "access-control",
+  "tvl-guard": "tvl-guard",
+  custom: "custom",
+} as const;
+
+export type InvariantSeverity =
+  (typeof InvariantSeverity)[keyof typeof InvariantSeverity];
+
+export const InvariantSeverity = {
+  critical: "critical",
+  high: "high",
+  medium: "medium",
+  info: "info",
+} as const;
+
+export interface Invariant {
+  name: string;
+  description: string;
+  type: InvariantType;
+  severity: InvariantSeverity;
+}
+
+export interface InvariantsResult {
+  hasCircuitBreaker: boolean;
+  erc7265Detected: boolean;
+  rateLimitDetected: boolean;
+  invariants: Invariant[];
+}
+
 export interface ScanResult {
   address: string;
   implementation: string;
   network: string;
-  /** True if this result was served from the cache */
   cached?: boolean;
   /**
-   * Post-quantum cryptography resistance score (0=vulnerable, 100=fully resistant)
    * @minimum 0
    * @maximum 100
    */
   quantum_score?: number;
   slither_raw: SlitherRaw;
   high_risk_snippets: HighRiskSnippet[];
-  /** AI-generated Markdown audit report with PQC analysis */
   security_report: string;
+  /** Foundry Solidity test file targeting High-severity vulnerabilities */
+  exploit_poc?: string | null;
+  /** Economic invariants and circuit breaker analysis */
+  invariants_result?: InvariantsResult | null;
   created_at?: string;
 }
 

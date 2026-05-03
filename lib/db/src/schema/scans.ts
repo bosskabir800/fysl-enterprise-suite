@@ -11,6 +11,8 @@ export const scansTable = pgTable("scans", {
   high_risk_snippets: jsonb("high_risk_snippets").notNull(),
   security_report: text("security_report").notNull(),
   quantum_score: integer("quantum_score"),
+  exploit_poc: text("exploit_poc"),
+  invariants: text("invariants"),
   created_at: timestamp("created_at").defaultNow().notNull(),
 });
 

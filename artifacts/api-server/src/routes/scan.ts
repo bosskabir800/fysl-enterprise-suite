@@ -4,6 +4,8 @@ import { fetchSource, cleanupTmpDir } from "../lib/sourceFetcher.js";
 import { runSlither, filterDetectors } from "../lib/slitherRunner.js";
 import { extractHighRiskSnippets } from "../lib/snippetExtractor.js";
 import { generateAuditReport, type ScanResults } from "../services/reportService.js";
+import { generateExploitPoC } from "../services/exploitService.js";
+import { analyzeInvariants, type InvariantsResult } from "../services/invariantsService.js";
 import { getChainConfig, isValidNetwork, type SupportedNetwork } from "../lib/chainConfig.js";
 import { db } from "@workspace/db";
 import { scansTable } from "@workspace/db";
@@ -12,7 +14,7 @@ import { eq, and, gte, desc } from "drizzle-orm";
 const router: IRouter = Router();
 
 const ETH_ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
-const CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
 router.post("/scan", async (req: Request, res: Response) => {
   const log = req.log;
@@ -25,7 +27,7 @@ router.post("/scan", async (req: Request, res: Response) => {
     return;
   }
 
-  const network: SupportedNetwork = (rawNetwork && isValidNetwork(rawNetwork))
+  const network: SupportedNetwork = rawNetwork && isValidNetwork(rawNetwork)
     ? rawNetwork
     : "ethereum-mainnet";
 
@@ -49,7 +51,11 @@ router.post("/scan", async (req: Request, res: Response) => {
       .limit(1);
 
     if (cached) {
-      log.info({ address: normalizedAddress, id: cached.id }, "Returning cached scan result");
+      log.info({ address: normalizedAddress, id: cached.id }, "Returning cached result");
+      let invariantsResult: InvariantsResult | null = null;
+      if (cached.invariants) {
+        try { invariantsResult = JSON.parse(cached.invariants) as InvariantsResult; } catch { /* ignore */ }
+      }
       res.json({
         address: cached.address,
         implementation: cached.implementation,
@@ -59,6 +65,8 @@ router.post("/scan", async (req: Request, res: Response) => {
         slither_raw: cached.slither_results,
         high_risk_snippets: cached.high_risk_snippets,
         security_report: cached.security_report,
+        exploit_poc: cached.exploit_poc ?? null,
+        invariants_result: invariantsResult,
         created_at: cached.created_at.toISOString(),
       });
       return;
@@ -67,7 +75,6 @@ router.post("/scan", async (req: Request, res: Response) => {
     log.warn({ err: dbErr }, "DB cache lookup failed, proceeding with live scan");
   }
 
-  // Get chain config
   let chainCfg: ReturnType<typeof getChainConfig>;
   try {
     chainCfg = getChainConfig(network);
@@ -80,29 +87,29 @@ router.post("/scan", async (req: Request, res: Response) => {
   let tmpDir: string | null = null;
 
   try {
-    // 1. Resolve proxy → implementation (chain-aware RPC)
+    // 1. Resolve proxy → implementation
     const implementation = await resolveImplementation(normalizedAddress, chainCfg.rpcUrl);
     log.info({ implementation }, "Implementation resolved");
 
-    // 2. Fetch source (chain-aware chainId)
+    // 2. Fetch source
     const { tmpDir: dir } = await fetchSource(implementation, chainCfg.chainId);
     tmpDir = dir;
-    log.info({ tmpDir }, "Source fetched");
 
-    // 3. Run Slither
+    // 3. Slither
     const slitherRaw = await runSlither(tmpDir);
-    log.info("Slither analysis complete");
-
-    // 4. Filter to High/Medium only
     const filteredSlither = filterDetectors(slitherRaw);
 
-    // 5. Extract high-risk snippets
+    // 4. High-risk snippets
     const highRiskSnippets = await extractHighRiskSnippets(tmpDir);
     log.info({ count: highRiskSnippets.length }, "Extracted high-risk snippets");
 
-    // 6. Clean up temp dir
     await cleanupTmpDir(tmpDir);
     tmpDir = null;
+
+    // Identify High-severity Slither findings for PoC
+    const highFindings = (filteredSlither as { results?: { detectors?: unknown[] } })
+      ?.results?.detectors
+      ?.filter((d: unknown) => (d as { impact?: string }).impact === "High") ?? [];
 
     const scanResults: ScanResults = {
       address: normalizedAddress,
@@ -112,23 +119,46 @@ router.post("/scan", async (req: Request, res: Response) => {
       high_risk_snippets: highRiskSnippets,
     };
 
-    // 7. Generate AI audit report with PQC scoring
-    let securityReport: string;
-    let quantumScore: number | null = null;
-    try {
-      const auditResult = await generateAuditReport(scanResults);
-      securityReport = auditResult.report;
-      quantumScore = auditResult.quantum_score;
-      log.info({ address: normalizedAddress, quantum_score: quantumScore }, "AI audit report generated");
-    } catch (aiErr) {
-      const aiMessage = aiErr instanceof Error ? aiErr.message : String(aiErr);
-      log.warn({ err: aiErr }, "AI report generation failed, returning raw scan data");
-      securityReport =
-        `> **Note:** The AI-generated security report was skipped due to an error: ${aiMessage}\n\n` +
-        `Raw scan data is available in the \`slither_raw\` and \`high_risk_snippets\` fields above.`;
+    // 5. Run all three AI services in parallel
+    const [auditResult, exploitPoc, invariantsResult] = await Promise.allSettled([
+      generateAuditReport(scanResults),
+      generateExploitPoC({
+        address: normalizedAddress,
+        implementation,
+        network,
+        highFindings,
+        highRiskSnippets,
+      }),
+      analyzeInvariants({
+        address: normalizedAddress,
+        slither_raw: filteredSlither,
+        high_risk_snippets: highRiskSnippets,
+      }),
+    ]);
+
+    // Unwrap results with fallbacks
+    const { report: securityReport, quantum_score: quantumScore } =
+      auditResult.status === "fulfilled"
+        ? auditResult.value
+        : { report: "> AI report generation failed.", quantum_score: 50 };
+
+    if (auditResult.status === "rejected") {
+      log.warn({ err: auditResult.reason }, "AI audit report failed");
     }
 
-    // 8. Persist to DB (fail-open)
+    const poc =
+      exploitPoc.status === "fulfilled" ? exploitPoc.value : null;
+    if (exploitPoc.status === "rejected") {
+      log.warn({ err: exploitPoc.reason }, "Exploit PoC generation failed");
+    }
+
+    const invariants =
+      invariantsResult.status === "fulfilled" ? invariantsResult.value : null;
+    if (invariantsResult.status === "rejected") {
+      log.warn({ err: invariantsResult.reason }, "Invariants analysis failed");
+    }
+
+    // 6. Persist to DB (fail-open)
     let createdAt = new Date();
     try {
       const [inserted] = await db
@@ -140,7 +170,9 @@ router.post("/scan", async (req: Request, res: Response) => {
           slither_results: filteredSlither as object,
           high_risk_snippets: highRiskSnippets as object[],
           security_report: securityReport,
-          quantum_score: quantumScore,
+          quantum_score: quantumScore ?? null,
+          exploit_poc: poc ?? null,
+          invariants: invariants ? JSON.stringify(invariants) : null,
         })
         .returning({ id: scansTable.id, created_at: scansTable.created_at });
       log.info({ id: inserted.id }, "Scan persisted to database");
@@ -150,20 +182,27 @@ router.post("/scan", async (req: Request, res: Response) => {
     }
 
     res.json({
-      ...scanResults,
+      address: normalizedAddress,
+      implementation,
+      network,
       cached: false,
-      quantum_score: quantumScore,
+      quantum_score: quantumScore ?? null,
+      slither_raw: filteredSlither,
+      high_risk_snippets: highRiskSnippets,
       security_report: securityReport,
+      exploit_poc: poc ?? null,
+      invariants_result: invariants ?? null,
       created_at: createdAt.toISOString(),
     });
   } catch (err) {
-    if (tmpDir) {
-      await cleanupTmpDir(tmpDir).catch(() => undefined);
-    }
+    if (tmpDir) await cleanupTmpDir(tmpDir).catch(() => undefined);
     const message = err instanceof Error ? err.message : String(err);
     log.error({ err, address: normalizedAddress }, "Scan failed");
 
-    if (message.includes("No verified source") || message.includes("Etherscan returned no verified source")) {
+    if (
+      message.includes("No verified source") ||
+      message.includes("Etherscan returned no verified source")
+    ) {
       res.status(404).json({ error: message });
       return;
     }

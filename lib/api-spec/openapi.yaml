@@ -31,11 +31,6 @@ paths:
       operationId: scanContract
       tags: [scan]
       summary: Scan an Ethereum-compatible contract for vulnerabilities
-      description: >
-        Resolves proxy→implementation via EIP-1967, fetches verified Solidity
-        source from Etherscan V2, runs Slither static analysis, extracts high-risk
-        snippets, generates an AI audit report with quantum resistance scoring.
-        Results are cached per (address, network) pair for 24h.
       requestBody:
         required: true
         content:
@@ -78,7 +73,6 @@ paths:
       operationId: getRecentScans
       tags: [scan]
       summary: Get recent scans
-      description: Returns the last N completed scans from the database.
       parameters:
         - in: query
           name: limit
@@ -194,6 +188,44 @@ components:
         - line_end
         - code
 
+    Invariant:
+      type: object
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        type:
+          type: string
+          enum: [erc-7265, rate-limit, supply-cap, access-control, tvl-guard, custom]
+        severity:
+          type: string
+          enum: [critical, high, medium, info]
+      required:
+        - name
+        - description
+        - type
+        - severity
+
+    InvariantsResult:
+      type: object
+      properties:
+        hasCircuitBreaker:
+          type: boolean
+        erc7265Detected:
+          type: boolean
+        rateLimitDetected:
+          type: boolean
+        invariants:
+          type: array
+          items:
+            $ref: "#/components/schemas/Invariant"
+      required:
+        - hasCircuitBreaker
+        - erc7265Detected
+        - rateLimitDetected
+        - invariants
+
     ScanResult:
       type: object
       properties:
@@ -205,12 +237,10 @@ components:
           type: string
         cached:
           type: boolean
-          description: True if this result was served from the cache
         quantum_score:
           type: integer
           minimum: 0
           maximum: 100
-          description: Post-quantum cryptography resistance score (0=vulnerable, 100=fully resistant)
         slither_raw:
           $ref: "#/components/schemas/SlitherRaw"
         high_risk_snippets:
@@ -219,7 +249,14 @@ components:
             $ref: "#/components/schemas/HighRiskSnippet"
         security_report:
           type: string
-          description: AI-generated Markdown audit report with PQC analysis
+        exploit_poc:
+          type: string
+          nullable: true
+          description: Foundry Solidity test file targeting High-severity vulnerabilities
+        invariants_result:
+          $ref: "#/components/schemas/InvariantsResult"
+          nullable: true
+          description: Economic invariants and circuit breaker analysis
         created_at:
           type: string
           format: date-time
