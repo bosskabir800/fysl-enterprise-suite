@@ -64,7 +64,7 @@ function generateSvgBadge(input: CertificateInput, rating: string): string {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400" viewBox="0 0 600 400">
   <rect width="600" height="400" fill="#0a0a0a"/>
   <rect x="20" y="20" width="560" height="360" fill="none" stroke="${ratingColor}" stroke-width="2"/>
-  <text x="300" y="70" font-family="monospace" font-size="14" fill="${ratingColor}" text-anchor="middle" letter-spacing="4">THE SENTINEL</text>
+  <text x="300" y="70" font-family="monospace" font-size="14" fill="${ratingColor}" text-anchor="middle" letter-spacing="4">FYSL</text>
   <text x="300" y="95" font-family="monospace" font-size="10" fill="#666" text-anchor="middle">ENTERPRISE SECURITY &amp; COMPLIANCE SUITE</text>
   <circle cx="300" cy="175" r="55" fill="none" stroke="${ratingColor}" stroke-width="3"/>
   <text x="300" y="165" font-family="monospace" font-size="24" fill="${ratingColor}" text-anchor="middle" font-weight="bold">${input.trustScore ?? "—"}</text>
@@ -81,7 +81,7 @@ function generateSvgBadge(input: CertificateInput, rating: string): string {
   <text x="360" y="335" font-family="monospace" font-size="9" fill="${ratingColor}" text-anchor="middle">${deriveMicaStatus(input.micaReport)}</text>
   <text x="480" y="320" font-family="monospace" font-size="9" fill="#666" text-anchor="middle">CVL</text>
   <text x="480" y="335" font-family="monospace" font-size="9" fill="${input.formalSpecs ? "#22c55e" : "#666"}" text-anchor="middle">${input.formalSpecs ? "✓" : "—"}</text>
-  <text x="300" y="370" font-family="monospace" font-size="8" fill="#333" text-anchor="middle">${new Date(input.auditDate).toISOString().split("T")[0]} · SENTINEL v2026</text>
+  <text x="300" y="370" font-family="monospace" font-size="8" fill="#333" text-anchor="middle">${new Date(input.auditDate).toISOString().split("T")[0]} · FYSL v2026</text>
 </svg>`;
 
   return `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
@@ -110,13 +110,13 @@ export function generateCertificate(input: CertificateInput): CertificateMetadat
     { trait_type: "Formal Proofs (CVL)", value: input.formalSpecs ? "Generated" : "Not Generated" },
     { trait_type: "Overall Rating", value: rating },
     { trait_type: "Audit Date", value: Math.floor(new Date(input.auditDate).getTime() / 1000), display_type: "date" },
-    { trait_type: "Auditor", value: "THE SENTINEL v2026" },
+    { trait_type: "Auditor", value: "FYSL v2026" },
     { trait_type: "Audit ID", value: auditId },
   ];
 
   return {
-    name: `SENTINEL Security Certificate #${auditId.slice(0, 8)}`,
-    description: `On-chain security certificate for contract ${input.address} on ${input.network}, audited by THE SENTINEL Enterprise Security & Compliance Suite. Rating: ${rating}. Trust Score: ${input.trustScore ?? "N/A"}/100. MiCA Status: ${micaStatus}. Generated ${new Date(input.auditDate).toISOString().split("T")[0]}.`,
+    name: `FYSL Security Certificate #${auditId.slice(0, 8)}`,
+    description: `On-chain security certificate for contract ${input.address} on ${input.network}, audited by FYSL Enterprise Security & Compliance Suite. Rating: ${rating}. Trust Score: ${input.trustScore ?? "N/A"}/100. MiCA Status: ${micaStatus}. Generated ${new Date(input.auditDate).toISOString().split("T")[0]}.`,
     image: generateSvgBadge(input, rating),
     external_url: `https://sentinel.replit.app/?addr=${input.address}&network=${input.network}`,
     background_color: "0a0a0a",

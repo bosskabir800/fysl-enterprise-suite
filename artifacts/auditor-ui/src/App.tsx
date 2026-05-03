@@ -96,7 +96,7 @@ function CertificateModal({ cert, onClose }: { cert: CertificateMetadata; onClos
           <div className="flex items-center gap-2">
             <Medal className="w-5 h-5" style={{ color: ratingColor }} />
             <span className="font-mono font-bold text-sm uppercase tracking-wider" style={{ color: ratingColor }}>
-              SENTINEL Audit Certificate — {rating}
+              FYSL Audit Certificate — {rating}
             </span>
           </div>
           <button onClick={onClose} className="text-muted-foreground hover:text-foreground"><X className="w-4 h-4" /></button>
@@ -723,18 +723,18 @@ function VerifiedProofTab({ report }: { report: string | null | undefined }) {
 }
 
 // ─── GitHub Action Template ───────────────────────────────────────────────────
-const CI_YAML = (apiUrl: string) => `name: SENTINEL Security Scan
+const CI_YAML = (apiUrl: string) => `name: FYSL Security Scan
 
 on:
   pull_request:
     branches: [main, develop]
 
 jobs:
-  sentinel-audit:
+  fysl-audit:
     runs-on: ubuntu-latest
-    name: SENTINEL — Smart Contract Security Audit
+    name: FYSL — Smart Contract Security Audit
     steps:
-      - name: Run SENTINEL scan
+      - name: Run FYSL scan
         id: scan
         run: |
           RESULT=$(curl -sf -X POST "${apiUrl}/api/scan" \\
@@ -750,7 +750,7 @@ jobs:
           echo "high_findings=$HIGH" >> $GITHUB_OUTPUT
           echo "fuzz_passed=$FUZZ" >> $GITHUB_OUTPUT
 
-          echo "## 🛡 SENTINEL Audit Report" >> $GITHUB_STEP_SUMMARY
+          echo "## 🛡 FYSL Audit Report" >> $GITHUB_STEP_SUMMARY
           echo "| Metric | Value |" >> $GITHUB_STEP_SUMMARY
           echo "|--------|-------|" >> $GITHUB_STEP_SUMMARY
           echo "| Trust Score | $TRUST / 100 |" >> $GITHUB_STEP_SUMMARY
@@ -760,13 +760,13 @@ jobs:
       - name: Enforce trust threshold
         if: \${{ steps.scan.outputs.trust_score < 50 }}
         run: |
-          echo "❌ SENTINEL Trust Score below threshold (50). Blocking merge."
+          echo "❌ FYSL Trust Score below threshold (50). Blocking merge."
           exit 1
 
       - name: Block broken invariants
         if: \${{ steps.scan.outputs.fuzz_passed == 'false' }}
         run: |
-          echo "❌ SENTINEL detected broken invariant via fuzzing. Blocking merge."
+          echo "❌ FYSL detected broken invariant via fuzzing. Blocking merge."
           exit 1`;
 
 // ─── Tab: Compliance ──────────────────────────────────────────────────────────
@@ -942,7 +942,7 @@ function AppContent() {
         <div className="flex items-center gap-3 mb-3 flex-wrap justify-center">
           <TerminalSquare className="w-8 h-8 text-primary" />
           <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-primary uppercase">
-            THE SENTINEL: Enterprise Security &amp; Compliance Suite
+            FYSL: Enterprise Security &amp; Compliance Suite
           </h1>
           <div className="flex items-center gap-1 px-2 py-0.5 border border-amber-500/60 bg-amber-500/10 text-amber-400 text-[10px] font-mono font-bold uppercase tracking-widest">
             <Sparkles className="w-3 h-3" />ELITE 2026
@@ -1016,7 +1016,7 @@ function AppContent() {
               className="flex flex-col items-center p-12 border border-border bg-card/50">
               <div className="w-full max-w-md space-y-5">
                 <div className="flex justify-between text-xs uppercase" style={{ color: netColor }}>
-                  <span>SENTINEL Verification Suite</span>
+                  <span>FYSL Verification Suite</span>
                   <span className="animate-pulse">Processing</span>
                 </div>
                 <div className="h-1.5 w-full bg-background border border-border overflow-hidden">
@@ -1046,11 +1046,11 @@ function AppContent() {
                     [90,   "> Finalizing MiCA Gold Certification metadata…"],
                     [95,   "> Minting audit certificate (NFT metadata)…"],
                     [100,  "> Computing Trust Score & generating Verified Proof…"],
-                    [104,  "> ✦ SENTINEL READY."],
+                    [104,  "> ✦ FYSL READY."],
                   ] as [number, string][]).map(([delay, text]) => (
                     <motion.p key={text} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: Number(delay) }}
-                      className={text.includes("SENTINEL READY") ? "font-bold" : ""}
-                      style={text.includes("SENTINEL READY") ? { color: netColor } : undefined}>{text}</motion.p>
+                      className={text.includes("FYSL READY") ? "font-bold" : ""}
+                      style={text.includes("FYSL READY") ? { color: netColor } : undefined}>{text}</motion.p>
                   ))}
                 </div>
               </div>
@@ -1247,7 +1247,7 @@ function AppContent() {
               {/* Legal Disclaimer */}
               <div className="border border-border/40 p-4 text-[10px] text-muted-foreground font-mono leading-relaxed">
                 <p className="font-bold text-muted-foreground/60 uppercase tracking-widest mb-1.5">Legal & Compliance Disclaimer</p>
-                <p>THE SENTINEL is an <strong>Augmented Verification Engine</strong> for professional security researchers. Static analysis, AI-generated PoCs, ZK-circuit assessments, storage layout analysis, automated fuzzing results, and MiCA reports are automated tools subject to false positives and model hallucinations. Results require expert review before use in any professional engagement. Fuzzing harnesses are AI-generated and may not compile for all contracts. MiCA assessments are informational only. NFT certificate metadata is not a legal instrument. Supported chains: ETH · BASE · POL · ARB · OP via Etherscan V2 API.</p>
+                <p>FYSL is an <strong>Augmented Verification Engine</strong> for professional security researchers. Static analysis, AI-generated PoCs, ZK-circuit assessments, storage layout analysis, automated fuzzing results, and MiCA reports are automated tools subject to false positives and model hallucinations. Results require expert review before use in any professional engagement. Fuzzing harnesses are AI-generated and may not compile for all contracts. MiCA assessments are informational only. NFT certificate metadata is not a legal instrument. Supported chains: ETH · BASE · POL · ARB · OP via Etherscan V2 API.</p>
               </div>
             </motion.div>
           )}
