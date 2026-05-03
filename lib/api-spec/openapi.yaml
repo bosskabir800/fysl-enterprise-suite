@@ -1,12 +1,10 @@
 openapi: 3.1.0
 info:
-  # Do not change the title, if the title changes, the import paths will be broken
   title: Api
   version: 0.1.0
-  description: API specification
+  description: THE SENTINEL API specification
 servers:
   - url: /api
-    description: Base API path
 tags:
   - name: health
   - name: scan
@@ -15,7 +13,6 @@ paths:
     get:
       operationId: healthCheck
       tags: [health]
-      summary: Health check
       responses:
         "200":
           description: Healthy
@@ -27,7 +24,6 @@ paths:
     post:
       operationId: scanContract
       tags: [scan]
-      summary: Scan a contract — full Elite 2026 pipeline
       requestBody:
         required: true
         content:
@@ -36,7 +32,7 @@ paths:
               $ref: "#/components/schemas/ScanRequest"
       responses:
         "200":
-          description: Scan result (may be cached)
+          description: Scan result
           content:
             application/json:
               schema:
@@ -69,7 +65,6 @@ paths:
     get:
       operationId: getRecentScans
       tags: [scan]
-      summary: Get recent scans
       parameters:
         - in: query
           name: limit
@@ -80,7 +75,7 @@ paths:
             maximum: 20
       responses:
         "200":
-          description: List of recent scans
+          description: Recent scans
           content:
             application/json:
               schema:
@@ -91,7 +86,6 @@ paths:
     get:
       operationId: liveCheck
       tags: [scan]
-      summary: Compare stored scan state against live on-chain bytecode
       parameters:
         - in: query
           name: addr
@@ -113,7 +107,7 @@ paths:
             type: string
       responses:
         "200":
-          description: Live state comparison result
+          description: Live state comparison
           content:
             application/json:
               schema:
@@ -138,7 +132,6 @@ components:
       properties:
         address:
           type: string
-          example: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"
         network:
           type: string
           enum: [ethereum-mainnet, base-mainnet, polygon-mainnet]
@@ -225,7 +218,6 @@ components:
           type: string
         ai_verified:
           type: boolean
-          description: True if invariant survived AI property simulation
       required: [name, description, type, severity]
 
     InvariantsResult:
@@ -245,6 +237,44 @@ components:
           type: string
       required: [hasCircuitBreaker, erc7265Detected, rateLimitDetected, invariants]
 
+    StorageCollision:
+      type: object
+      properties:
+        variableName:
+          type: string
+        slot:
+          type: string
+        issue:
+          type: string
+          enum: [slot_shift, type_mismatch, variable_removed, variable_inserted]
+        previousSlot:
+          type: string
+        previousType:
+          type: string
+        currentType:
+          type: string
+        severity:
+          type: string
+          enum: [critical]
+      required: [variableName, slot, issue, severity]
+
+    StorageCollisionReport:
+      type: object
+      properties:
+        hasCollisions:
+          type: boolean
+        collisions:
+          type: array
+          items:
+            $ref: "#/components/schemas/StorageCollision"
+        newVariables:
+          type: array
+          items:
+            type: string
+        summary:
+          type: string
+      required: [hasCollisions, collisions, newVariables, summary]
+
     OracleAnalysis:
       type: object
       properties:
@@ -263,7 +293,6 @@ components:
           enum: [critical, high, medium, low, none]
         flashLoanScenario:
           type: string
-          description: Narrative of what happens in a 90% flash loan price collapse
         vulnerableFunctions:
           type: array
           items:
@@ -273,6 +302,42 @@ components:
           items:
             type: string
       required: [oraclesDetected, usesSpotPrice, usesTwap, usesChainlink, flashLoanRisk, vulnerableFunctions, recommendations]
+
+    CertificateAttribute:
+      type: object
+      properties:
+        trait_type:
+          type: string
+        value:
+          oneOf:
+            - type: string
+            - type: number
+        display_type:
+          type: string
+      required: [trait_type, value]
+
+    CertificateMetadata:
+      type: object
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        image:
+          type: string
+        external_url:
+          type: string
+        background_color:
+          type: string
+        attributes:
+          type: array
+          items:
+            $ref: "#/components/schemas/CertificateAttribute"
+        sentinel_version:
+          type: string
+        audit_id:
+          type: string
+      required: [name, description, image, attributes, audit_id]
 
     ScanResult:
       type: object
@@ -287,17 +352,11 @@ components:
           type: boolean
         quantum_score:
           type: integer
-          minimum: 0
-          maximum: 100
         trust_score:
           type: integer
-          minimum: 0
-          maximum: 100
-          description: Audit depth and verification completeness score
         code_hash:
           type: string
           nullable: true
-          description: SHA-256 of the live bytecode at scan time
         slither_raw:
           $ref: "#/components/schemas/SlitherRaw"
         high_risk_snippets:
@@ -312,7 +371,6 @@ components:
         poc_verified:
           type: boolean
           nullable: true
-          description: "true=forge test PASSED, false=FAILED, null=not run"
         invariants_result:
           $ref: "#/components/schemas/InvariantsResult"
           nullable: true
@@ -324,6 +382,20 @@ components:
           nullable: true
         monitoring_bot_code:
           type: string
+          nullable: true
+        storage_collision_report:
+          $ref: "#/components/schemas/StorageCollisionReport"
+          nullable: true
+        zk_assessment:
+          type: string
+          nullable: true
+        zk_keywords:
+          type: array
+          items:
+            type: string
+          nullable: true
+        certificate_metadata:
+          $ref: "#/components/schemas/CertificateMetadata"
           nullable: true
         created_at:
           type: string
@@ -378,12 +450,8 @@ components:
           type: integer
         quantum_score:
           type: integer
-          minimum: 0
-          maximum: 100
         trust_score:
           type: integer
-          minimum: 0
-          maximum: 100
         created_at:
           type: string
           format: date-time

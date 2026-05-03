@@ -12,10 +12,13 @@ import { generateMonitoringBot } from "../services/monitoringService.js";
 import { analyzeOracles } from "../services/oracleAuditService.js";
 import { verifyExploitPoC } from "../services/verificationRunner.js";
 import { computeTrustScore } from "../services/trustScoreService.js";
+import { extractStorageLayout, compareLayouts, type StorageCollisionReport } from "../services/storageService.js";
+import { analyzeZkPatterns, type ZkDetectionResult } from "../services/zkDetectorService.js";
+import { generateCertificate, type CertificateMetadata } from "../services/certificateService.js";
 import { getChainConfig, isValidNetwork, type SupportedNetwork } from "../lib/chainConfig.js";
 import { db } from "@workspace/db";
 import { scansTable } from "@workspace/db";
-import { eq, and, gte, desc } from "drizzle-orm";
+import { eq, and, gte, desc, lt } from "drizzle-orm";
 
 const router: IRouter = Router();
 const ETH_ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
@@ -29,11 +32,8 @@ async function getBytecodeHash(address: string, rpcUrl: string): Promise<string 
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_getCode", params: [address, "latest"] }),
     });
     const json = (await res.json()) as { result?: string };
-    const bytecode = json.result ?? "0x";
-    return createHash("sha256").update(bytecode).digest("hex");
-  } catch {
-    return null;
-  }
+    return createHash("sha256").update(json.result ?? "0x").digest("hex");
+  } catch { return null; }
 }
 
 router.post("/scan", async (req: Request, res: Response) => {
@@ -47,122 +47,126 @@ router.post("/scan", async (req: Request, res: Response) => {
 
   const network: SupportedNetwork = rawNetwork && isValidNetwork(rawNetwork) ? rawNetwork : "ethereum-mainnet";
   const normalizedAddress = address.trim().toLowerCase();
-  log.info({ address: normalizedAddress, network }, "Starting Elite 2026 scan");
+  log.info({ address: normalizedAddress, network }, "Starting SENTINEL scan");
 
-  // Cache lookup
+  // --- Cache lookup ---
   try {
     const cutoff = new Date(Date.now() - CACHE_TTL_MS);
-    const [cached] = await db
-      .select()
-      .from(scansTable)
+    const [cached] = await db.select().from(scansTable)
       .where(and(eq(scansTable.address, normalizedAddress), eq(scansTable.network, network), gte(scansTable.created_at, cutoff)))
-      .orderBy(desc(scansTable.created_at))
-      .limit(1);
+      .orderBy(desc(scansTable.created_at)).limit(1);
 
     if (cached) {
       log.info({ id: cached.id }, "Returning cached result");
-      let invariantsResult: InvariantsResult | null = null;
-      if (cached.invariants) {
-        try { invariantsResult = JSON.parse(cached.invariants) as InvariantsResult; } catch { /* ignore */ }
-      }
-      let oracleAnalysis = null;
-      if (cached.oracle_analysis) {
-        try { oracleAnalysis = JSON.parse(cached.oracle_analysis); } catch { /* ignore */ }
-      }
+      const parse = <T>(s: string | null): T | null => { try { return s ? JSON.parse(s) as T : null; } catch { return null; } };
       res.json({
         address: cached.address, implementation: cached.implementation, network: cached.network,
         cached: true, quantum_score: cached.quantum_score ?? null,
         trust_score: cached.trust_score ?? null, code_hash: cached.code_hash ?? null,
         slither_raw: cached.slither_results, high_risk_snippets: cached.high_risk_snippets,
         security_report: cached.security_report, exploit_poc: cached.exploit_poc ?? null,
-        poc_verified: cached.poc_verified ?? null, invariants_result: invariantsResult,
-        oracle_analysis: oracleAnalysis, mica_report: cached.mica_report ?? null,
+        poc_verified: cached.poc_verified ?? null,
+        invariants_result: parse<InvariantsResult>(cached.invariants),
+        oracle_analysis: parse(cached.oracle_analysis),
+        mica_report: cached.mica_report ?? null,
         monitoring_bot_code: cached.monitoring_bot_code ?? null,
+        storage_collision_report: parse<StorageCollisionReport>(cached.storage_collision_report),
+        zk_assessment: cached.zk_assessment ?? null,
+        zk_keywords: cached.zk_keywords ? JSON.parse(cached.zk_keywords) as string[] : null,
+        certificate_metadata: parse<CertificateMetadata>(cached.certificate_metadata),
         created_at: cached.created_at.toISOString(),
       });
       return;
     }
-  } catch (dbErr) {
-    log.warn({ err: dbErr }, "DB cache lookup failed");
-  }
+  } catch (dbErr) { log.warn({ err: dbErr }, "DB cache lookup failed"); }
 
   let chainCfg: ReturnType<typeof getChainConfig>;
-  try {
-    chainCfg = getChainConfig(network);
-  } catch (err) {
-    res.status(503).json({ error: "Server misconfiguration: " + (err instanceof Error ? err.message : String(err)) });
-    return;
-  }
+  try { chainCfg = getChainConfig(network); }
+  catch (err) { res.status(503).json({ error: "Server misconfiguration: " + String(err) }); return; }
 
   let tmpDir: string | null = null;
-
   try {
     const implementation = await resolveImplementation(normalizedAddress, chainCfg.rpcUrl);
     const { tmpDir: dir } = await fetchSource(implementation, chainCfg.chainId);
     tmpDir = dir;
 
-    const slitherRaw = await runSlither(tmpDir);
-    const filteredSlither = filterDetectors(slitherRaw);
-    const highRiskSnippets = await extractHighRiskSnippets(tmpDir);
-    log.info({ count: highRiskSnippets.length }, "Slither + snippets complete");
+    // --- Phase 1: Everything that needs tmpDir, in parallel ---
+    const [slitherRaw, highRiskSnippets, storageLayout, zkResult] = await Promise.all([
+      runSlither(tmpDir).then(filterDetectors),
+      extractHighRiskSnippets(tmpDir),
+      extractStorageLayout(tmpDir).catch(() => null),
+      analyzeZkPatterns(tmpDir).catch((): ZkDetectionResult => ({ hasZkPatterns: false, detectedKeywords: [], affectedFiles: [], assessment: null })),
+    ]);
+    log.info({ snippets: highRiskSnippets.length, zkFound: zkResult.hasZkPatterns }, "Phase 1 complete");
 
-    // Capture code hash before cleanup
+    // Capture code hash
     const codeHash = await getBytecodeHash(implementation, chainCfg.rpcUrl);
 
     await cleanupTmpDir(tmpDir);
     tmpDir = null;
 
-    const highFindings = (filteredSlither as { results?: { detectors?: unknown[] } })
-      ?.results?.detectors
-      ?.filter((d: unknown) => (d as { impact?: string }).impact === "High") ?? [];
+    // --- Storage comparison: find previous scan with different implementation ---
+    let storageCollisionReport: StorageCollisionReport | null = null;
+    if (storageLayout) {
+      try {
+        const [prevScan] = await db.select({ storage_layout: scansTable.storage_layout, implementation: scansTable.implementation })
+          .from(scansTable)
+          .where(and(eq(scansTable.address, normalizedAddress), eq(scansTable.network, network), lt(scansTable.created_at, new Date())))
+          .orderBy(desc(scansTable.created_at)).limit(1);
+
+        if (prevScan?.storage_layout) {
+          const prevLayout = JSON.parse(prevScan.storage_layout) as typeof storageLayout;
+          if (prevScan.implementation.toLowerCase() !== implementation.toLowerCase()) {
+            // Different implementation = proxy upgrade detected → check for collisions
+            storageCollisionReport = compareLayouts(storageLayout, prevLayout);
+            log.info({ hasCollisions: storageCollisionReport.hasCollisions }, "Storage layout comparison complete");
+          }
+        }
+      } catch (storageErr) { log.warn({ err: storageErr }, "Storage comparison failed"); }
+    }
+
+    const highFindings = (slitherRaw as { results?: { detectors?: unknown[] } })
+      ?.results?.detectors?.filter((d: unknown) => (d as { impact?: string }).impact === "High") ?? [];
 
     const scanResults: ScanResults = {
       address: normalizedAddress, implementation, network,
-      slither_raw: filteredSlither, high_risk_snippets: highRiskSnippets,
+      slither_raw: slitherRaw, high_risk_snippets: highRiskSnippets,
     };
 
-    // Run all 6 AI services in parallel
+    // --- Phase 2: All AI services in parallel ---
     const [auditSettled, exploitSettled, invariantsSettled, micaSettled, monitoringSettled, oracleSettled] =
       await Promise.allSettled([
         generateAuditReport(scanResults),
         generateExploitPoC({ address: normalizedAddress, implementation, network, highFindings, highRiskSnippets }),
-        analyzeInvariants({ address: normalizedAddress, slither_raw: filteredSlither, high_risk_snippets: highRiskSnippets }),
-        generateMicaReport({ address: normalizedAddress, network, implementation, slither_raw: filteredSlither, high_risk_snippets: highRiskSnippets, security_report: "" }),
+        analyzeInvariants({ address: normalizedAddress, slither_raw: slitherRaw, high_risk_snippets: highRiskSnippets }),
+        generateMicaReport({ address: normalizedAddress, network, implementation, slither_raw: slitherRaw, high_risk_snippets: highRiskSnippets, security_report: "" }),
         generateMonitoringBot({ address: normalizedAddress, network, highFindings, highRiskSnippets, exploitPoc: null }),
-        analyzeOracles({ address: normalizedAddress, slither_raw: filteredSlither, high_risk_snippets: highRiskSnippets }),
+        analyzeOracles({ address: normalizedAddress, slither_raw: slitherRaw, high_risk_snippets: highRiskSnippets }),
       ]);
 
     const { report: securityReport, quantum_score: quantumScore } =
-      auditSettled.status === "fulfilled" ? auditSettled.value : { report: "> AI report generation failed.", quantum_score: 50 };
-    if (auditSettled.status === "rejected") log.warn({ err: auditSettled.reason }, "AI audit failed");
-
+      auditSettled.status === "fulfilled" ? auditSettled.value : { report: "> Audit generation failed.", quantum_score: 50 };
     const poc = exploitSettled.status === "fulfilled" ? exploitSettled.value : null;
-    if (exploitSettled.status === "rejected") log.warn({ err: exploitSettled.reason }, "Exploit PoC failed");
-
     const invariants = invariantsSettled.status === "fulfilled" ? invariantsSettled.value : null;
-    if (invariantsSettled.status === "rejected") log.warn({ err: invariantsSettled.reason }, "Invariants failed");
-
     const micaReport = micaSettled.status === "fulfilled" ? micaSettled.value : null;
-    if (micaSettled.status === "rejected") log.warn({ err: micaSettled.reason }, "MiCA failed");
-
     const monitoringBot = monitoringSettled.status === "fulfilled" ? monitoringSettled.value : null;
-    if (monitoringSettled.status === "rejected") log.warn({ err: monitoringSettled.reason }, "Monitoring bot failed");
-
     const oracleAnalysis = oracleSettled.status === "fulfilled" ? oracleSettled.value : null;
-    if (oracleSettled.status === "rejected") log.warn({ err: oracleSettled.reason }, "Oracle analysis failed");
 
-    // Attempt forge verification of PoC (runs after AI services to not block them)
+    [auditSettled, exploitSettled, invariantsSettled, micaSettled, monitoringSettled, oracleSettled]
+      .forEach((s, i) => { if (s.status === "rejected") log.warn({ err: s.reason, service: i }, "AI service failed"); });
+
+    // --- Phase 3: Forge verification ---
     let pocVerified: boolean | null = null;
     if (poc) {
-      const vr = await verifyExploitPoC(poc, chainCfg.rpcUrl).catch((e) => {
-        log.warn({ err: e }, "PoC verification threw");
-        return { verified: null as boolean | null };
-      });
+      const vr = await verifyExploitPoC(poc, chainCfg.rpcUrl).catch(() => ({ verified: null as boolean | null }));
       pocVerified = vr.verified;
       log.info({ pocVerified }, "PoC verification result");
     }
 
-    // Trust Score
+    // --- Trust Score & Certificate ---
+    const detectors = (slitherRaw as { results?: { detectors?: unknown[] } })?.results?.detectors ?? [];
+    const mediumFindings = detectors.filter((d: unknown) => (d as { impact?: string }).impact === "Medium").length;
+
     const { total: trustScore } = computeTrustScore({
       poc: !!poc, pocVerified, formalSpecs: !!invariants?.formal_specs,
       micaReport: !!micaReport, monitoringBot: !!monitoringBot,
@@ -170,53 +174,63 @@ router.post("/scan", async (req: Request, res: Response) => {
       highFindingCount: highFindings.length,
     });
 
-    log.info({ trustScore }, "Trust score computed");
+    const now = new Date();
+    const certificate = generateCertificate({
+      address: normalizedAddress, network, implementation,
+      codeHash, quantumScore: quantumScore ?? null, trustScore,
+      highFindings: highFindings.length, mediumFindings,
+      micaReport, pocVerified, formalSpecs: !!invariants?.formal_specs,
+      auditDate: now.toISOString(),
+    });
 
-    // Persist
-    let createdAt = new Date();
+    log.info({ trustScore, zkFound: zkResult.hasZkPatterns }, "All phases complete");
+
+    // --- Persist ---
+    let createdAt = now;
     try {
       const [inserted] = await db.insert(scansTable).values({
         address: normalizedAddress, network, implementation,
-        slither_results: filteredSlither as object,
+        slither_results: slitherRaw as object,
         high_risk_snippets: highRiskSnippets as object[],
         security_report: securityReport,
         quantum_score: quantumScore ?? null,
-        exploit_poc: poc ?? null,
-        poc_verified: pocVerified,
+        exploit_poc: poc ?? null, poc_verified: pocVerified,
         invariants: invariants ? JSON.stringify(invariants) : null,
         mica_report: micaReport ?? null,
         formal_specs: invariants?.formal_specs ?? null,
         monitoring_bot_code: monitoringBot ?? null,
         oracle_analysis: oracleAnalysis ? JSON.stringify(oracleAnalysis) : null,
-        trust_score: trustScore,
-        code_hash: codeHash,
+        trust_score: trustScore, code_hash: codeHash,
+        storage_layout: storageLayout ? JSON.stringify(storageLayout) : null,
+        storage_collision_report: storageCollisionReport ? JSON.stringify(storageCollisionReport) : null,
+        zk_assessment: zkResult.assessment ?? null,
+        zk_keywords: zkResult.detectedKeywords.length > 0 ? JSON.stringify(zkResult.detectedKeywords) : null,
+        certificate_metadata: JSON.stringify(certificate),
       }).returning({ id: scansTable.id, created_at: scansTable.created_at });
       log.info({ id: inserted.id }, "Scan persisted");
       createdAt = inserted.created_at;
-    } catch (dbErr) {
-      log.warn({ err: dbErr }, "Failed to persist scan");
-    }
+    } catch (dbErr) { log.warn({ err: dbErr }, "Failed to persist scan"); }
 
     res.json({
       address: normalizedAddress, implementation, network, cached: false,
       quantum_score: quantumScore ?? null, trust_score: trustScore, code_hash: codeHash,
-      slither_raw: filteredSlither, high_risk_snippets: highRiskSnippets,
+      slither_raw: slitherRaw, high_risk_snippets: highRiskSnippets,
       security_report: securityReport, exploit_poc: poc ?? null,
       poc_verified: pocVerified, invariants_result: invariants ?? null,
       oracle_analysis: oracleAnalysis ?? null, mica_report: micaReport ?? null,
       monitoring_bot_code: monitoringBot ?? null,
+      storage_collision_report: storageCollisionReport,
+      zk_assessment: zkResult.assessment ?? null,
+      zk_keywords: zkResult.detectedKeywords.length > 0 ? zkResult.detectedKeywords : null,
+      certificate_metadata: certificate,
       created_at: createdAt.toISOString(),
     });
   } catch (err) {
     if (tmpDir) await cleanupTmpDir(tmpDir).catch(() => undefined);
     const message = err instanceof Error ? err.message : String(err);
     log.error({ err, address: normalizedAddress }, "Scan failed");
-    if (message.includes("No verified source") || message.includes("no verified source")) {
-      res.status(404).json({ error: message }); return;
-    }
-    if (message.includes("ETHERSCAN_API_KEY") || message.includes("RPC_URL")) {
-      res.status(503).json({ error: "Server misconfiguration: " + message }); return;
-    }
+    if (message.includes("No verified source") || message.includes("no verified source")) { res.status(404).json({ error: message }); return; }
+    if (message.includes("ETHERSCAN_API_KEY") || message.includes("RPC_URL")) { res.status(503).json({ error: "Misconfiguration: " + message }); return; }
     res.status(500).json({ error: message });
   }
 });

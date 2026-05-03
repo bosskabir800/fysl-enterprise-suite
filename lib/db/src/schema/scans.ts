@@ -20,6 +20,12 @@ export const scansTable = pgTable("scans", {
   oracle_analysis: text("oracle_analysis"),
   trust_score: integer("trust_score"),
   code_hash: text("code_hash"),
+  // Cluster 1 Final Polish
+  storage_layout: text("storage_layout"),
+  storage_collision_report: text("storage_collision_report"),
+  zk_assessment: text("zk_assessment"),
+  zk_keywords: text("zk_keywords"),
+  certificate_metadata: text("certificate_metadata"),
   created_at: timestamp("created_at").defaultNow().notNull(),
 });
 
