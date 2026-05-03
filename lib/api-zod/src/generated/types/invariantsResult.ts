@@ -12,4 +12,6 @@ export interface InvariantsResult {
   erc7265Detected: boolean;
   rateLimitDetected: boolean;
   invariants: Invariant[];
+  /** Full Certora CVL specification file */
+  formal_specs?: string;
 }

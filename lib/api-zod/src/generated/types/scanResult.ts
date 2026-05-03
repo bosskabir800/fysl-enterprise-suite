@@ -22,9 +22,11 @@ export interface ScanResult {
   slither_raw: SlitherRaw;
   high_risk_snippets: HighRiskSnippet[];
   security_report: string;
-  /** Foundry Solidity test file targeting High-severity vulnerabilities */
   exploit_poc?: string | null;
-  /** Economic invariants and circuit breaker analysis */
   invariants_result?: InvariantsResult | null;
+  /** MiCA Article 81 regulatory compliance assessment */
+  mica_report?: string | null;
+  /** Forta detection bot TypeScript source */
+  monitoring_bot_code?: string | null;
   created_at?: Date;
 }

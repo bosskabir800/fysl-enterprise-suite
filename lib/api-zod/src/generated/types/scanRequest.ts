@@ -8,8 +8,6 @@
 import type { ScanRequestNetwork } from "./scanRequestNetwork";
 
 export interface ScanRequest {
-  /** Ethereum-compatible contract address (0x-prefixed, 40 hex chars) */
   address: string;
-  /** Target chain */
   network?: ScanRequestNetwork;
 }

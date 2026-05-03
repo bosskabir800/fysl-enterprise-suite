@@ -13,6 +13,9 @@ export const scansTable = pgTable("scans", {
   quantum_score: integer("quantum_score"),
   exploit_poc: text("exploit_poc"),
   invariants: text("invariants"),
+  mica_report: text("mica_report"),
+  formal_specs: text("formal_specs"),
+  monitoring_bot_code: text("monitoring_bot_code"),
   created_at: timestamp("created_at").defaultNow().notNull(),
 });
 

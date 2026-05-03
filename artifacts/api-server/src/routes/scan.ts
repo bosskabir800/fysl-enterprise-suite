@@ -6,6 +6,8 @@ import { extractHighRiskSnippets } from "../lib/snippetExtractor.js";
 import { generateAuditReport, type ScanResults } from "../services/reportService.js";
 import { generateExploitPoC } from "../services/exploitService.js";
 import { analyzeInvariants, type InvariantsResult } from "../services/invariantsService.js";
+import { generateMicaReport } from "../services/complianceService.js";
+import { generateMonitoringBot } from "../services/monitoringService.js";
 import { getChainConfig, isValidNetwork, type SupportedNetwork } from "../lib/chainConfig.js";
 import { db } from "@workspace/db";
 import { scansTable } from "@workspace/db";
@@ -21,37 +23,26 @@ router.post("/scan", async (req: Request, res: Response) => {
   const { address, network: rawNetwork } = req.body as { address?: string; network?: string };
 
   if (!address || typeof address !== "string" || !ETH_ADDRESS_RE.test(address.trim())) {
-    res.status(400).json({
-      error: "Invalid Ethereum address. Must be a 0x-prefixed 40-hex-character string.",
-    });
+    res.status(400).json({ error: "Invalid Ethereum address. Must be a 0x-prefixed 40-hex-character string." });
     return;
   }
 
-  const network: SupportedNetwork = rawNetwork && isValidNetwork(rawNetwork)
-    ? rawNetwork
-    : "ethereum-mainnet";
-
+  const network: SupportedNetwork = rawNetwork && isValidNetwork(rawNetwork) ? rawNetwork : "ethereum-mainnet";
   const normalizedAddress = address.trim().toLowerCase();
   log.info({ address: normalizedAddress, network }, "Starting scan");
 
-  // --- Cache lookup (fail-open) ---
+  // --- Cache lookup ---
   try {
     const cutoff = new Date(Date.now() - CACHE_TTL_MS);
     const [cached] = await db
       .select()
       .from(scansTable)
-      .where(
-        and(
-          eq(scansTable.address, normalizedAddress),
-          eq(scansTable.network, network),
-          gte(scansTable.created_at, cutoff)
-        )
-      )
+      .where(and(eq(scansTable.address, normalizedAddress), eq(scansTable.network, network), gte(scansTable.created_at, cutoff)))
       .orderBy(desc(scansTable.created_at))
       .limit(1);
 
     if (cached) {
-      log.info({ address: normalizedAddress, id: cached.id }, "Returning cached result");
+      log.info({ id: cached.id }, "Returning cached result");
       let invariantsResult: InvariantsResult | null = null;
       if (cached.invariants) {
         try { invariantsResult = JSON.parse(cached.invariants) as InvariantsResult; } catch { /* ignore */ }
@@ -67,6 +58,8 @@ router.post("/scan", async (req: Request, res: Response) => {
         security_report: cached.security_report,
         exploit_poc: cached.exploit_poc ?? null,
         invariants_result: invariantsResult,
+        mica_report: cached.mica_report ?? null,
+        monitoring_bot_code: cached.monitoring_bot_code ?? null,
         created_at: cached.created_at.toISOString(),
       });
       return;
@@ -79,34 +72,25 @@ router.post("/scan", async (req: Request, res: Response) => {
   try {
     chainCfg = getChainConfig(network);
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    res.status(503).json({ error: "Server misconfiguration: " + message });
+    res.status(503).json({ error: "Server misconfiguration: " + (err instanceof Error ? err.message : String(err)) });
     return;
   }
 
   let tmpDir: string | null = null;
 
   try {
-    // 1. Resolve proxy → implementation
     const implementation = await resolveImplementation(normalizedAddress, chainCfg.rpcUrl);
-    log.info({ implementation }, "Implementation resolved");
-
-    // 2. Fetch source
     const { tmpDir: dir } = await fetchSource(implementation, chainCfg.chainId);
     tmpDir = dir;
 
-    // 3. Slither
     const slitherRaw = await runSlither(tmpDir);
     const filteredSlither = filterDetectors(slitherRaw);
-
-    // 4. High-risk snippets
     const highRiskSnippets = await extractHighRiskSnippets(tmpDir);
-    log.info({ count: highRiskSnippets.length }, "Extracted high-risk snippets");
+    log.info({ count: highRiskSnippets.length }, "Slither + snippets complete");
 
     await cleanupTmpDir(tmpDir);
     tmpDir = null;
 
-    // Identify High-severity Slither findings for PoC
     const highFindings = (filteredSlither as { results?: { detectors?: unknown[] } })
       ?.results?.detectors
       ?.filter((d: unknown) => (d as { impact?: string }).impact === "High") ?? [];
@@ -119,46 +103,35 @@ router.post("/scan", async (req: Request, res: Response) => {
       high_risk_snippets: highRiskSnippets,
     };
 
-    // 5. Run all three AI services in parallel
-    const [auditResult, exploitPoc, invariantsResult] = await Promise.allSettled([
-      generateAuditReport(scanResults),
-      generateExploitPoC({
-        address: normalizedAddress,
-        implementation,
-        network,
-        highFindings,
-        highRiskSnippets,
-      }),
-      analyzeInvariants({
-        address: normalizedAddress,
-        slither_raw: filteredSlither,
-        high_risk_snippets: highRiskSnippets,
-      }),
-    ]);
+    // Run all 5 AI services in parallel
+    const [auditSettled, exploitSettled, invariantsSettled, micaSettled, monitoringSettled] =
+      await Promise.allSettled([
+        generateAuditReport(scanResults),
+        generateExploitPoC({ address: normalizedAddress, implementation, network, highFindings, highRiskSnippets }),
+        analyzeInvariants({ address: normalizedAddress, slither_raw: filteredSlither, high_risk_snippets: highRiskSnippets }),
+        generateMicaReport({ address: normalizedAddress, network, implementation, slither_raw: filteredSlither, high_risk_snippets: highRiskSnippets, security_report: "" }),
+        generateMonitoringBot({ address: normalizedAddress, network, highFindings, highRiskSnippets, exploitPoc: null }),
+      ]);
 
-    // Unwrap results with fallbacks
     const { report: securityReport, quantum_score: quantumScore } =
-      auditResult.status === "fulfilled"
-        ? auditResult.value
-        : { report: "> AI report generation failed.", quantum_score: 50 };
+      auditSettled.status === "fulfilled" ? auditSettled.value : { report: "> AI report generation failed.", quantum_score: 50 };
+    if (auditSettled.status === "rejected") log.warn({ err: auditSettled.reason }, "AI audit failed");
 
-    if (auditResult.status === "rejected") {
-      log.warn({ err: auditResult.reason }, "AI audit report failed");
-    }
+    const poc = exploitSettled.status === "fulfilled" ? exploitSettled.value : null;
+    if (exploitSettled.status === "rejected") log.warn({ err: exploitSettled.reason }, "Exploit PoC failed");
 
-    const poc =
-      exploitPoc.status === "fulfilled" ? exploitPoc.value : null;
-    if (exploitPoc.status === "rejected") {
-      log.warn({ err: exploitPoc.reason }, "Exploit PoC generation failed");
-    }
+    const invariants = invariantsSettled.status === "fulfilled" ? invariantsSettled.value : null;
+    if (invariantsSettled.status === "rejected") log.warn({ err: invariantsSettled.reason }, "Invariants failed");
 
-    const invariants =
-      invariantsResult.status === "fulfilled" ? invariantsResult.value : null;
-    if (invariantsResult.status === "rejected") {
-      log.warn({ err: invariantsResult.reason }, "Invariants analysis failed");
-    }
+    const micaReport = micaSettled.status === "fulfilled" ? micaSettled.value : null;
+    if (micaSettled.status === "rejected") log.warn({ err: micaSettled.reason }, "MiCA report failed");
 
-    // 6. Persist to DB (fail-open)
+    const monitoringBot = monitoringSettled.status === "fulfilled" ? monitoringSettled.value : null;
+    if (monitoringSettled.status === "rejected") log.warn({ err: monitoringSettled.reason }, "Monitoring bot failed");
+
+    log.info({ address: normalizedAddress }, "All AI services complete");
+
+    // Persist
     let createdAt = new Date();
     try {
       const [inserted] = await db
@@ -173,12 +146,15 @@ router.post("/scan", async (req: Request, res: Response) => {
           quantum_score: quantumScore ?? null,
           exploit_poc: poc ?? null,
           invariants: invariants ? JSON.stringify(invariants) : null,
+          mica_report: micaReport ?? null,
+          formal_specs: invariants?.formal_specs ?? null,
+          monitoring_bot_code: monitoringBot ?? null,
         })
         .returning({ id: scansTable.id, created_at: scansTable.created_at });
-      log.info({ id: inserted.id }, "Scan persisted to database");
+      log.info({ id: inserted.id }, "Scan persisted");
       createdAt = inserted.created_at;
     } catch (dbErr) {
-      log.warn({ err: dbErr }, "Failed to persist scan to database");
+      log.warn({ err: dbErr }, "Failed to persist scan");
     }
 
     res.json({
@@ -192,23 +168,19 @@ router.post("/scan", async (req: Request, res: Response) => {
       security_report: securityReport,
       exploit_poc: poc ?? null,
       invariants_result: invariants ?? null,
+      mica_report: micaReport ?? null,
+      monitoring_bot_code: monitoringBot ?? null,
       created_at: createdAt.toISOString(),
     });
   } catch (err) {
     if (tmpDir) await cleanupTmpDir(tmpDir).catch(() => undefined);
     const message = err instanceof Error ? err.message : String(err);
     log.error({ err, address: normalizedAddress }, "Scan failed");
-
-    if (
-      message.includes("No verified source") ||
-      message.includes("Etherscan returned no verified source")
-    ) {
-      res.status(404).json({ error: message });
-      return;
+    if (message.includes("No verified source") || message.includes("Etherscan returned no verified source")) {
+      res.status(404).json({ error: message }); return;
     }
     if (message.includes("ETHERSCAN_API_KEY") || message.includes("RPC_URL")) {
-      res.status(503).json({ error: "Server misconfiguration: " + message });
-      return;
+      res.status(503).json({ error: "Server misconfiguration: " + message }); return;
     }
     res.status(500).json({ error: message });
   }

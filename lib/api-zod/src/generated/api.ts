@@ -8,7 +8,6 @@
 import * as zod from "zod";
 
 /**
- * Returns server health status
  * @summary Health check
  */
 export const HealthCheckResponse = zod.object({
@@ -21,15 +20,10 @@ export const HealthCheckResponse = zod.object({
 export const scanContractBodyNetworkDefault = `ethereum-mainnet`;
 
 export const ScanContractBody = zod.object({
-  address: zod
-    .string()
-    .describe(
-      "Ethereum-compatible contract address (0x-prefixed, 40 hex chars)",
-    ),
+  address: zod.string(),
   network: zod
     .enum(["ethereum-mainnet", "base-mainnet", "polygon-mainnet"])
-    .default(scanContractBodyNetworkDefault)
-    .describe("Target chain"),
+    .default(scanContractBodyNetworkDefault),
 });
 
 export const scanContractResponseQuantumScoreMin = 0;
@@ -91,12 +85,7 @@ export const ScanContractResponse = zod.object({
     }),
   ),
   security_report: zod.string(),
-  exploit_poc: zod
-    .string()
-    .nullish()
-    .describe(
-      "Foundry Solidity test file targeting High-severity vulnerabilities",
-    ),
+  exploit_poc: zod.string().nullish(),
   invariants_result: zod
     .object({
       hasCircuitBreaker: zod.boolean(),
@@ -115,11 +104,28 @@ export const ScanContractResponse = zod.object({
             "custom",
           ]),
           severity: zod.enum(["critical", "high", "medium", "info"]),
+          cvl: zod
+            .string()
+            .optional()
+            .describe(
+              "Certora Verification Language specification for this invariant",
+            ),
         }),
       ),
+      formal_specs: zod
+        .string()
+        .optional()
+        .describe("Full Certora CVL specification file"),
     })
+    .nullish(),
+  mica_report: zod
+    .string()
     .nullish()
-    .describe("Economic invariants and circuit breaker analysis"),
+    .describe("MiCA Article 81 regulatory compliance assessment"),
+  monitoring_bot_code: zod
+    .string()
+    .nullish()
+    .describe("Forta detection bot TypeScript source"),
   created_at: zod.coerce.date().optional(),
 });
 

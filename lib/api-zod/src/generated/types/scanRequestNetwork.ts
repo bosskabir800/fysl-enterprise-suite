@@ -6,9 +6,6 @@
  * OpenAPI spec version: 0.1.0
  */
 
-/**
- * Target chain
- */
 export type ScanRequestNetwork =
   (typeof ScanRequestNetwork)[keyof typeof ScanRequestNetwork];
 
