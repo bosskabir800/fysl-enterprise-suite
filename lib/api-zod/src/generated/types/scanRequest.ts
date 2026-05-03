@@ -5,8 +5,11 @@
  * API specification
  * OpenAPI spec version: 0.1.0
  */
+import type { ScanRequestNetwork } from "./scanRequestNetwork";
 
 export interface ScanRequest {
-  /** Ethereum contract address (0x-prefixed, 40 hex chars) */
+  /** Ethereum-compatible contract address (0x-prefixed, 40 hex chars) */
   address: string;
+  /** Target chain */
+  network?: ScanRequestNetwork;
 }

@@ -5,15 +5,10 @@ import { desc, sql } from "drizzle-orm";
 
 const router: IRouter = Router();
 
-// GET /recent?limit=5
 router.get("/recent", async (req: Request, res: Response) => {
   const log = req.log;
-
   const rawLimit = req.query["limit"];
-  const limit = Math.min(
-    20,
-    Math.max(1, rawLimit ? parseInt(String(rawLimit), 10) || 5 : 5)
-  );
+  const limit = Math.min(20, Math.max(1, rawLimit ? parseInt(String(rawLimit), 10) || 5 : 5));
 
   try {
     const rows = await db
@@ -35,18 +30,14 @@ router.get("/recent", async (req: Request, res: Response) => {
             0
           )`.as("medium_finding_count"),
         snippet_count: sql<number>`jsonb_array_length(${scansTable.high_risk_snippets})`.as("snippet_count"),
+        quantum_score: scansTable.quantum_score,
         created_at: scansTable.created_at,
       })
       .from(scansTable)
       .orderBy(desc(scansTable.created_at))
       .limit(limit);
 
-    res.json(
-      rows.map((r) => ({
-        ...r,
-        created_at: r.created_at.toISOString(),
-      }))
-    );
+    res.json(rows.map((r) => ({ ...r, created_at: r.created_at.toISOString() })));
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     log.error({ err }, "Failed to fetch recent scans");

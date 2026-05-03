@@ -14,5 +14,10 @@ export interface RecentScan {
   high_finding_count: number;
   medium_finding_count: number;
   snippet_count: number;
+  /**
+   * @minimum 0
+   * @maximum 100
+   */
+  quantum_score?: number;
   created_at: Date;
 }

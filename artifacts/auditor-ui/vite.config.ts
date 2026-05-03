@@ -51,7 +51,15 @@ export default defineConfig({
       "@": path.resolve(import.meta.dirname, "src"),
       "@assets": path.resolve(import.meta.dirname, "..", "..", "attached_assets"),
     },
-    dedupe: ["react", "react-dom", "@tanstack/react-query"],
+    dedupe: [
+      "react",
+      "react-dom",
+      "@tanstack/react-query",
+      "@radix-ui/react-select",
+      "@radix-ui/react-accordion",
+      "@radix-ui/react-dialog",
+      "@radix-ui/react-slot",
+    ],
   },
   root: path.resolve(import.meta.dirname),
   build: {

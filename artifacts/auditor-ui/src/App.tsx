@@ -15,6 +15,8 @@ import {
   Link,
   Database,
   Zap,
+  Atom,
+  ChevronDown,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useForm } from "react-hook-form";
@@ -27,13 +29,29 @@ import { Input } from "@/components/ui/input";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Toaster } from "@/components/ui/toaster";
 import ReactMarkdown from "react-markdown";
 
 const queryClient = new QueryClient();
 
+type SupportedNetwork = "ethereum-mainnet" | "base-mainnet" | "polygon-mainnet";
+
+const NETWORKS: { value: SupportedNetwork; label: string; short: string }[] = [
+  { value: "ethereum-mainnet", label: "Ethereum Mainnet", short: "ETH" },
+  { value: "base-mainnet", label: "Base Mainnet", short: "BASE" },
+  { value: "polygon-mainnet", label: "Polygon Mainnet", short: "POL" },
+];
+
 const scanSchema = z.object({
-  address: z.string().regex(/^0x[a-fA-F0-9]{40}$/, "Invalid Ethereum contract address"),
+  address: z.string().regex(/^0x[a-fA-F0-9]{40}$/, "Invalid Ethereum-compatible contract address"),
+  network: z.enum(["ethereum-mainnet", "base-mainnet", "polygon-mainnet"]),
 });
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -52,14 +70,135 @@ function timeAgo(iso: string) {
   return `${Math.floor(hrs / 24)}d ago`;
 }
 
-function getPermalinkUrl(address: string) {
+function getPermalinkUrl(address: string, network: string) {
   const base = window.location.origin + window.location.pathname;
-  return `${base}?addr=${address}`;
+  return `${base}?addr=${address}&network=${network}`;
+}
+
+// ─── Quantum Score Gauge ──────────────────────────────────────────────────────
+
+function QuantumGauge({ score }: { score: number }) {
+  const clampedScore = Math.max(0, Math.min(100, score));
+  const radius = 52;
+  const circumference = 2 * Math.PI * radius;
+  const strokeDashoffset = circumference - (clampedScore / 100) * circumference;
+
+  let scoreColor = "#ef4444"; // red — 0-25
+  let scoreLabel = "CRITICAL";
+  let badgeClass = "bg-destructive/20 text-destructive border-destructive";
+  if (clampedScore >= 90) { scoreColor = "#22c55e"; scoreLabel = "EXCELLENT"; badgeClass = "bg-emerald-500/20 text-emerald-400 border-emerald-500"; }
+  else if (clampedScore >= 75) { scoreColor = "#3b82f6"; scoreLabel = "GOOD"; badgeClass = "bg-blue-500/20 text-blue-400 border-blue-500"; }
+  else if (clampedScore >= 51) { scoreColor = "#a855f7"; scoreLabel = "MODERATE"; badgeClass = "bg-purple-500/20 text-purple-400 border-purple-500"; }
+  else if (clampedScore >= 26) { scoreColor = "#f97316"; scoreLabel = "POOR"; badgeClass = "bg-orange-500/20 text-orange-400 border-orange-500"; }
+
+  return (
+    <Card className="border-border bg-card rounded-none" data-testid="quantum-gauge">
+      <CardContent className="p-6">
+        <div className="flex items-center gap-2 mb-5 border-b border-border pb-2">
+          <Atom className="w-4 h-4 text-blue-400" />
+          <h3 className="text-sm text-muted-foreground uppercase tracking-widest">Quantum Resistance</h3>
+        </div>
+
+        <div className="flex flex-col items-center gap-4">
+          {/* SVG Ring Gauge */}
+          <div className="relative w-36 h-36">
+            <svg className="w-full h-full -rotate-90" viewBox="0 0 120 120">
+              {/* Track */}
+              <circle
+                cx="60" cy="60" r={radius}
+                fill="none"
+                stroke="hsl(var(--border))"
+                strokeWidth="10"
+              />
+              {/* Progress */}
+              <motion.circle
+                cx="60" cy="60" r={radius}
+                fill="none"
+                stroke={scoreColor}
+                strokeWidth="10"
+                strokeLinecap="round"
+                strokeDasharray={circumference}
+                initial={{ strokeDashoffset: circumference }}
+                animate={{ strokeDashoffset }}
+                transition={{ duration: 1.2, ease: "easeOut" }}
+                style={{ filter: `drop-shadow(0 0 6px ${scoreColor})` }}
+              />
+            </svg>
+            {/* Center text */}
+            <div className="absolute inset-0 flex flex-col items-center justify-center">
+              <motion.span
+                className="text-3xl font-bold font-mono"
+                style={{ color: scoreColor }}
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                transition={{ delay: 0.4 }}
+              >
+                {clampedScore}
+              </motion.span>
+              <span className="text-[10px] text-muted-foreground uppercase tracking-widest">/ 100</span>
+            </div>
+          </div>
+
+          {/* Badge */}
+          <Badge variant="outline" className={`rounded-none font-mono text-xs uppercase px-3 py-1 ${badgeClass}`}>
+            PQC {scoreLabel}
+          </Badge>
+
+          {/* Scale legend */}
+          <div className="w-full space-y-1 text-[10px] text-muted-foreground font-mono">
+            {[
+              { range: "90-100", label: "EXCELLENT", color: "text-emerald-400" },
+              { range: "75-89", label: "GOOD", color: "text-blue-400" },
+              { range: "51-74", label: "MODERATE", color: "text-purple-400" },
+              { range: "26-50", label: "POOR", color: "text-orange-400" },
+              { range: "0-25", label: "CRITICAL", color: "text-destructive" },
+            ].map(({ range, label, color }) => (
+              <div key={range} className="flex justify-between">
+                <span className={color}>{range}</span>
+                <span>{label}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* PQC Compliance Info */}
+        <div className="mt-4 pt-4 border-t border-border text-[10px] text-muted-foreground space-y-1">
+          <p className="font-bold text-blue-400 uppercase tracking-widest">NIST PQC Standards</p>
+          <p>CRYSTALS-Dilithium — Signatures</p>
+          <p>CRYSTALS-Kyber — Key Encapsulation</p>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+// ─── PQC Compliance Badge (sidebar / summary) ─────────────────────────────────
+
+function PQCBadge({ score }: { score: number | null | undefined }) {
+  if (score == null) return null;
+  const compliant = score >= 75;
+  return (
+    <div
+      className={`flex items-center gap-1.5 px-2 py-1 border text-[10px] font-mono font-bold uppercase tracking-widest ${
+        compliant
+          ? "border-blue-500/50 bg-blue-500/10 text-blue-400"
+          : "border-orange-500/50 bg-orange-500/10 text-orange-400"
+      }`}
+      data-testid="pqc-badge"
+    >
+      <Atom className="w-3 h-3" />
+      {compliant ? "PQC Compliant" : "PQC Non-Compliant"}
+    </div>
+  );
 }
 
 // ─── Recent Audits Gallery ────────────────────────────────────────────────────
 
-function RecentAuditsGallery({ onSelect }: { onSelect: (addr: string) => void }) {
+function RecentAuditsGallery({
+  onSelect,
+}: {
+  onSelect: (addr: string, network: SupportedNetwork) => void;
+}) {
   const { data: recent, isLoading } = useGetRecentScans(
     { limit: 5 },
     { query: { queryKey: getGetRecentScansQueryKey({ limit: 5 }), refetchOnWindowFocus: false } }
@@ -74,7 +213,7 @@ function RecentAuditsGallery({ onSelect }: { onSelect: (addr: string) => void })
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
           {[...Array(5)].map((_, i) => (
-            <div key={i} className="h-20 bg-card border border-border animate-pulse" />
+            <div key={i} className="h-24 bg-card border border-border animate-pulse" />
           ))}
         </div>
       </div>
@@ -103,34 +242,36 @@ function RecentAuditsGallery({ onSelect }: { onSelect: (addr: string) => void })
             : hasMed
             ? "border-amber-500/40 hover:border-amber-500"
             : "border-border hover:border-primary";
+          const net = (scan.network ?? "ethereum-mainnet") as SupportedNetwork;
+          const netShort = NETWORKS.find((n) => n.value === net)?.short ?? "ETH";
 
           return (
             <button
               key={scan.id}
-              onClick={() => onSelect(scan.address)}
+              onClick={() => onSelect(scan.address, net)}
               className={`group text-left p-3 bg-card border ${riskColor} transition-all duration-150 focus:outline-none focus:ring-1 focus:ring-primary`}
               data-testid={`recent-scan-${scan.id}`}
             >
-              <div className="font-mono text-xs text-primary font-bold mb-1 group-hover:underline">
-                {shortAddr(scan.address)}
+              <div className="flex items-center justify-between mb-1">
+                <span className="font-mono text-xs text-primary font-bold group-hover:underline">
+                  {shortAddr(scan.address)}
+                </span>
+                <span className="text-[9px] text-muted-foreground border border-border px-1">{netShort}</span>
               </div>
               <div className="flex gap-1 flex-wrap mb-1">
                 {scan.high_finding_count > 0 && (
-                  <span className="text-[10px] text-destructive font-bold">
-                    {scan.high_finding_count}H
-                  </span>
+                  <span className="text-[10px] text-destructive font-bold">{scan.high_finding_count}H</span>
                 )}
                 {scan.medium_finding_count > 0 && (
-                  <span className="text-[10px] text-amber-500 font-bold">
-                    {scan.medium_finding_count}M
-                  </span>
+                  <span className="text-[10px] text-amber-500 font-bold">{scan.medium_finding_count}M</span>
                 )}
                 {scan.snippet_count > 0 && (
-                  <span className="text-[10px] text-muted-foreground">
-                    {scan.snippet_count} snippets
-                  </span>
+                  <span className="text-[10px] text-muted-foreground">{scan.snippet_count} snips</span>
                 )}
               </div>
+              {scan.quantum_score != null && (
+                <div className="text-[10px] text-blue-400 font-mono">QS: {scan.quantum_score}</div>
+              )}
               <div className="text-[10px] text-muted-foreground">{timeAgo(scan.created_at)}</div>
             </button>
           );
@@ -144,46 +285,52 @@ function RecentAuditsGallery({ onSelect }: { onSelect: (addr: string) => void })
 
 function AppContent() {
   const [scanResult, setScanResult] = useState<ScanResult | null>(null);
+  const [selectedNetwork, setSelectedNetwork] = useState<SupportedNetwork>("ethereum-mainnet");
 
   const scanMutation = useScanContract();
 
   const form = useForm<z.infer<typeof scanSchema>>({
     resolver: zodResolver(scanSchema),
-    defaultValues: { address: "" },
+    defaultValues: { address: "", network: "ethereum-mainnet" },
   });
 
   const runScan = useCallback(
-    (address: string) => {
+    (address: string, network: SupportedNetwork = selectedNetwork) => {
       setScanResult(null);
+      setSelectedNetwork(network);
       form.setValue("address", address);
+      form.setValue("network", network);
       scanMutation.mutate(
-        { data: { address } },
+        { data: { address, network } },
         {
           onSuccess: (data) => {
             setScanResult(data);
-            // update URL for permalink without navigation
             const url = new URL(window.location.href);
             url.searchParams.set("addr", address);
+            url.searchParams.set("network", network);
             window.history.replaceState({}, "", url.toString());
-            // invalidate recent scans so the gallery refreshes
             queryClient.invalidateQueries({ queryKey: getGetRecentScansQueryKey({ limit: 5 }) });
           },
         }
       );
     },
-    [form, scanMutation]
+    [form, scanMutation, selectedNetwork]
   );
 
   const onSubmit = (values: z.infer<typeof scanSchema>) => {
-    runScan(values.address.trim().toLowerCase());
+    runScan(values.address.trim().toLowerCase(), values.network);
   };
 
-  // Permalink: auto-trigger scan from ?addr= query param on mount
+  // Permalink: auto-trigger on ?addr= mount
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const addr = params.get("addr");
+    const net = params.get("network") as SupportedNetwork | null;
     if (addr && /^0x[a-fA-F0-9]{40}$/i.test(addr)) {
-      runScan(addr.toLowerCase());
+      const network = net && ["ethereum-mainnet", "base-mainnet", "polygon-mainnet"].includes(net)
+        ? net
+        : "ethereum-mainnet";
+      runScan(addr.toLowerCase(), network);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -192,7 +339,8 @@ function AppContent() {
 
   const copyPermalink = () => {
     const addr = form.getValues("address");
-    if (addr) navigator.clipboard.writeText(getPermalinkUrl(addr));
+    const net = form.getValues("network");
+    if (addr) navigator.clipboard.writeText(getPermalinkUrl(addr, net));
   };
 
   return (
@@ -206,18 +354,51 @@ function AppContent() {
           </h1>
         </div>
         <p className="text-muted-foreground text-sm max-w-xl">
-          Advanced smart contract vulnerability scanning. Automated Slither analysis, proxy resolution, and AI threat modeling.
+          Multi-chain smart contract vulnerability scanner with Slither analysis, AI threat modeling, and post-quantum cryptography assessment.
         </p>
       </header>
 
-      {/* Main Container */}
       <main className="w-full max-w-5xl flex flex-col gap-6">
 
         {/* Scan Form */}
         <Card className="border-border bg-card shadow-lg">
           <CardContent className="p-6">
             <Form {...form}>
-              <form onSubmit={form.handleSubmit(onSubmit)} className="flex flex-col sm:flex-row gap-4 items-start">
+              <form onSubmit={form.handleSubmit(onSubmit)} className="flex flex-col sm:flex-row gap-3 items-start">
+                {/* Network selector */}
+                <FormField
+                  control={form.control}
+                  name="network"
+                  render={({ field }) => (
+                    <FormItem className="w-full sm:w-48 shrink-0">
+                      <Select
+                        value={field.value}
+                        onValueChange={(val) => {
+                          field.onChange(val);
+                          setSelectedNetwork(val as SupportedNetwork);
+                        }}
+                        disabled={isScanning}
+                      >
+                        <SelectTrigger
+                          className="h-12 font-mono bg-background border-border text-foreground focus:ring-primary rounded-none"
+                          data-testid="select-network"
+                        >
+                          <SelectValue />
+                          <ChevronDown className="w-4 h-4 opacity-50" />
+                        </SelectTrigger>
+                        <SelectContent className="font-mono rounded-none">
+                          {NETWORKS.map((n) => (
+                            <SelectItem key={n.value} value={n.value} className="rounded-none">
+                              {n.label}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </FormItem>
+                  )}
+                />
+
+                {/* Address input */}
                 <FormField
                   control={form.control}
                   name="address"
@@ -228,7 +409,7 @@ function AppContent() {
                           <Shield className="absolute left-3 top-3 w-5 h-5 text-muted-foreground" />
                           <Input
                             placeholder="0x..."
-                            className="pl-10 font-mono bg-background border-border text-foreground focus-visible:ring-primary h-12"
+                            className="pl-10 font-mono bg-background border-border text-foreground focus-visible:ring-primary h-12 rounded-none"
                             {...field}
                             disabled={isScanning}
                             data-testid="input-address"
@@ -239,10 +420,11 @@ function AppContent() {
                     </FormItem>
                   )}
                 />
+
                 <Button
                   type="submit"
                   disabled={isScanning}
-                  className="h-12 px-8 font-bold uppercase tracking-wider bg-primary text-primary-foreground hover:bg-primary/80 w-full sm:w-auto"
+                  className="h-12 px-8 font-bold uppercase tracking-wider bg-primary text-primary-foreground hover:bg-primary/80 w-full sm:w-auto rounded-none"
                   data-testid="button-scan"
                 >
                   {isScanning ? "Scanning..." : "Initialize Scan"}
@@ -254,7 +436,7 @@ function AppContent() {
 
         {/* Recent Audits Gallery */}
         {!isScanning && !scanResult && (
-          <RecentAuditsGallery onSelect={(addr) => runScan(addr)} />
+          <RecentAuditsGallery onSelect={(addr, net) => runScan(addr, net)} />
         )}
 
         {/* Loading / Error / Results */}
@@ -281,11 +463,11 @@ function AppContent() {
                   />
                 </div>
                 <div className="space-y-2 text-xs text-muted-foreground font-mono">
-                  <motion.p initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.5 }}>&gt; Resolving contract proxy...</motion.p>
-                  <motion.p initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 2.5 }}>&gt; Fetching verified source code...</motion.p>
+                  <motion.p initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.5 }}>&gt; Resolving contract proxy on {NETWORKS.find(n => n.value === selectedNetwork)?.label}...</motion.p>
+                  <motion.p initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 2.5 }}>&gt; Fetching verified source code via Etherscan V2...</motion.p>
                   <motion.p initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 5.0 }}>&gt; Initializing Slither static analysis...</motion.p>
                   <motion.p initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 10.0 }}>&gt; Identifying high-risk snippets...</motion.p>
-                  <motion.p initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 15.0 }}>&gt; Generating AI threat model report...</motion.p>
+                  <motion.p initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 15.0 }}>&gt; Generating AI threat model + PQC assessment...</motion.p>
                 </div>
               </div>
             </motion.div>
@@ -316,60 +498,64 @@ function AppContent() {
             >
               {/* Result header bar */}
               <div className="flex items-center justify-between flex-wrap gap-2 border-b border-border pb-3">
-                <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                <div className="flex items-center gap-3 flex-wrap">
                   {scanResult.cached ? (
                     <>
                       <Database className="w-3.5 h-3.5 text-primary" />
-                      <span className="text-primary">Served from cache</span>
+                      <span className="text-xs text-primary">Served from cache</span>
                       {scanResult.created_at && (
-                        <span>· scanned {timeAgo(scanResult.created_at)}</span>
+                        <span className="text-xs text-muted-foreground">· scanned {timeAgo(scanResult.created_at)}</span>
                       )}
                     </>
                   ) : (
                     <>
                       <Zap className="w-3.5 h-3.5 text-primary" />
-                      <span className="text-primary">Live scan complete</span>
+                      <span className="text-xs text-primary">Live scan complete</span>
                       {scanResult.created_at && (
-                        <span>· {new Date(scanResult.created_at).toLocaleTimeString()}</span>
+                        <span className="text-xs text-muted-foreground">· {new Date(scanResult.created_at).toLocaleTimeString()}</span>
                       )}
                     </>
                   )}
+                  <PQCBadge score={scanResult.quantum_score} />
                 </div>
                 <button
                   onClick={copyPermalink}
                   className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-primary transition-colors"
                   data-testid="button-copy-permalink"
-                  title="Copy permalink to clipboard"
                 >
                   <Link className="w-3.5 h-3.5" />
                   Copy permalink
                 </button>
               </div>
 
-              {/* Metadata & Summary Grid */}
+              {/* Top grid: Metadata | Risk Summary | Quantum Gauge */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <Card className="col-span-1 md:col-span-2 border-border bg-card rounded-none">
+                {/* Metadata */}
+                <Card className="col-span-1 border-border bg-card rounded-none">
                   <CardContent className="p-6">
                     <h3 className="text-sm text-muted-foreground uppercase tracking-widest mb-4 border-b border-border pb-2">Target Metadata</h3>
                     <div className="space-y-3 text-sm">
                       <div className="flex justify-between items-center">
                         <span className="text-muted-foreground">Network:</span>
-                        <span className="text-foreground uppercase">{scanResult.network}</span>
+                        <span className="text-foreground uppercase text-xs">
+                          {NETWORKS.find(n => n.value === scanResult.network)?.label ?? scanResult.network}
+                        </span>
                       </div>
-                      <div className="flex justify-between items-center">
-                        <span className="text-muted-foreground">Address:</span>
-                        <span className="text-foreground break-all ml-4 font-mono text-xs" data-testid="text-address">{scanResult.address}</span>
+                      <div className="flex justify-between items-start gap-2">
+                        <span className="text-muted-foreground shrink-0">Address:</span>
+                        <span className="text-foreground break-all font-mono text-xs" data-testid="text-address">{scanResult.address}</span>
                       </div>
                       {scanResult.implementation && scanResult.implementation !== scanResult.address && (
-                        <div className="flex justify-between items-center">
-                          <span className="text-muted-foreground">Implementation:</span>
-                          <span className="text-foreground break-all ml-4 font-mono text-xs" data-testid="text-implementation">{scanResult.implementation}</span>
+                        <div className="flex justify-between items-start gap-2">
+                          <span className="text-muted-foreground shrink-0">Impl:</span>
+                          <span className="text-foreground break-all font-mono text-xs" data-testid="text-implementation">{scanResult.implementation}</span>
                         </div>
                       )}
                     </div>
                   </CardContent>
                 </Card>
 
+                {/* Risk Summary */}
                 <Card className="col-span-1 border-border bg-card rounded-none">
                   <CardContent className="p-6">
                     <h3 className="text-sm text-muted-foreground uppercase tracking-widest mb-4 border-b border-border pb-2">Risk Summary</h3>
@@ -392,6 +578,17 @@ function AppContent() {
                     </div>
                   </CardContent>
                 </Card>
+
+                {/* Quantum Score Gauge */}
+                {scanResult.quantum_score != null ? (
+                  <QuantumGauge score={scanResult.quantum_score} />
+                ) : (
+                  <Card className="col-span-1 border-border bg-card rounded-none">
+                    <CardContent className="p-6 flex items-center justify-center">
+                      <span className="text-xs text-muted-foreground">Quantum score unavailable</span>
+                    </CardContent>
+                  </Card>
+                )}
               </div>
 
               {/* Slither Findings */}
@@ -459,9 +656,7 @@ function AppContent() {
                             <span className="text-muted-foreground">{snippet.file}:{snippet.line_start}-{snippet.line_end}</span>
                           </div>
                           <div className="bg-background/50 p-4 overflow-x-auto">
-                            <pre className="text-xs font-mono text-foreground/90 whitespace-pre">
-                              {snippet.code}
-                            </pre>
+                            <pre className="text-xs font-mono text-foreground/90 whitespace-pre">{snippet.code}</pre>
                           </div>
                         </div>
                       ))}
@@ -470,11 +665,11 @@ function AppContent() {
                 </Card>
               )}
 
-              {/* Security Report (AI) */}
+              {/* Security Report (AI + PQC) */}
               {scanResult.security_report && (
                 <Card className="border-primary/30 bg-card rounded-none">
                   <CardContent className="p-6 lg:p-10">
-                    <h3 className="text-sm text-primary uppercase tracking-widest mb-8 border-b border-border pb-2">AI Threat Model Report</h3>
+                    <h3 className="text-sm text-primary uppercase tracking-widest mb-8 border-b border-border pb-2">AI Threat Model + PQC Assessment</h3>
                     <div className="prose prose-invert prose-emerald max-w-none font-sans" data-testid="security-report">
                       <ReactMarkdown>{scanResult.security_report}</ReactMarkdown>
                     </div>

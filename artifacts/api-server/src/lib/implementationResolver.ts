@@ -3,14 +3,7 @@ import { logger } from "./logger.js";
 const EIP1967_IMPLEMENTATION_SLOT =
   "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc";
 
-function getRpcUrl(): string {
-  const url = process.env["RPC_URL"];
-  if (!url) throw new Error("RPC_URL environment variable is not set");
-  return url;
-}
-
-async function ethCall(method: string, params: unknown[]): Promise<string> {
-  const rpcUrl = getRpcUrl();
+async function ethCall(rpcUrl: string, method: string, params: unknown[]): Promise<string> {
   const body = JSON.stringify({
     jsonrpc: "2.0",
     id: 1,
@@ -44,11 +37,14 @@ function parseAddress(slot: string): string | null {
   return addr;
 }
 
-export async function resolveImplementation(address: string): Promise<string> {
+export async function resolveImplementation(
+  address: string,
+  rpcUrl: string
+): Promise<string> {
   logger.info({ address }, "Resolving implementation address");
 
   try {
-    const slotValue = await ethCall("eth_getStorageAt", [
+    const slotValue = await ethCall(rpcUrl, "eth_getStorageAt", [
       address,
       EIP1967_IMPLEMENTATION_SLOT,
       "latest",

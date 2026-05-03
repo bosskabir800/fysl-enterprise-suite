@@ -13,6 +13,7 @@ export * from "./highRiskSnippet";
 export * from "./highRiskSnippetType";
 export * from "./recentScan";
 export * from "./scanRequest";
+export * from "./scanRequestNetwork";
 export * from "./scanResult";
 export * from "./slitherDetector";
 export * from "./slitherDetectorImpact";

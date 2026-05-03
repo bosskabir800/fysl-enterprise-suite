@@ -30,11 +30,12 @@ paths:
     post:
       operationId: scanContract
       tags: [scan]
-      summary: Scan an Ethereum contract for vulnerabilities
+      summary: Scan an Ethereum-compatible contract for vulnerabilities
       description: >
         Resolves proxy→implementation via EIP-1967, fetches verified Solidity
-        source from Etherscan, runs Slither static analysis, extracts high-risk
-        snippets, and generates an AI audit report. Results are cached for 24h.
+        source from Etherscan V2, runs Slither static analysis, extracts high-risk
+        snippets, generates an AI audit report with quantum resistance scoring.
+        Results are cached per (address, network) pair for 24h.
       requestBody:
         required: true
         content:
@@ -49,7 +50,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ScanResult"
         "400":
-          description: Invalid Ethereum address
+          description: Invalid request
           content:
             application/json:
               schema:
@@ -110,8 +111,13 @@ components:
       properties:
         address:
           type: string
-          description: Ethereum contract address (0x-prefixed, 40 hex chars)
+          description: Ethereum-compatible contract address (0x-prefixed, 40 hex chars)
           example: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"
+        network:
+          type: string
+          enum: [ethereum-mainnet, base-mainnet, polygon-mainnet]
+          default: ethereum-mainnet
+          description: Target chain
       required:
         - address
 
@@ -200,6 +206,11 @@ components:
         cached:
           type: boolean
           description: True if this result was served from the cache
+        quantum_score:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: Post-quantum cryptography resistance score (0=vulnerable, 100=fully resistant)
         slither_raw:
           $ref: "#/components/schemas/SlitherRaw"
         high_risk_snippets:
@@ -208,7 +219,7 @@ components:
             $ref: "#/components/schemas/HighRiskSnippet"
         security_report:
           type: string
-          description: AI-generated Markdown audit report
+          description: AI-generated Markdown audit report with PQC analysis
         created_at:
           type: string
           format: date-time
@@ -237,6 +248,10 @@ components:
           type: integer
         snippet_count:
           type: integer
+        quantum_score:
+          type: integer
+          minimum: 0
+          maximum: 100
         created_at:
           type: string
           format: date-time

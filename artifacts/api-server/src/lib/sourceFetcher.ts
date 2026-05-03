@@ -73,15 +73,18 @@ async function writeStandardJson(tmpDir: string, raw: string): Promise<void> {
   }
 }
 
-export async function fetchSource(implementationAddress: string): Promise<SourceFetchResult> {
+export async function fetchSource(
+  implementationAddress: string,
+  chainId: string = "1"
+): Promise<SourceFetchResult> {
   const apiKey = getApiKey();
   const tmpDir = `/tmp/scan-${randomUUID()}`;
   await mkdir(tmpDir, { recursive: true });
 
-  logger.info({ implementationAddress, tmpDir }, "Fetching source from Etherscan");
+  logger.info({ implementationAddress, tmpDir, chainId }, "Fetching source from Etherscan");
 
   const url = new URL(ETHERSCAN_BASE);
-  url.searchParams.set("chainid", "1");
+  url.searchParams.set("chainid", chainId);
   url.searchParams.set("module", "contract");
   url.searchParams.set("action", "getsourcecode");
   url.searchParams.set("address", implementationAddress);

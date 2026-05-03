@@ -14,9 +14,15 @@ export interface ScanResult {
   network: string;
   /** True if this result was served from the cache */
   cached?: boolean;
+  /**
+   * Post-quantum cryptography resistance score (0=vulnerable, 100=fully resistant)
+   * @minimum 0
+   * @maximum 100
+   */
+  quantum_score?: number;
   slither_raw: SlitherRaw;
   high_risk_snippets: HighRiskSnippet[];
-  /** AI-generated Markdown audit report */
+  /** AI-generated Markdown audit report with PQC analysis */
   security_report: string;
   created_at?: Date;
 }

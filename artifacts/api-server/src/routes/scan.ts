@@ -4,6 +4,7 @@ import { fetchSource, cleanupTmpDir } from "../lib/sourceFetcher.js";
 import { runSlither, filterDetectors } from "../lib/slitherRunner.js";
 import { extractHighRiskSnippets } from "../lib/snippetExtractor.js";
 import { generateAuditReport, type ScanResults } from "../services/reportService.js";
+import { getChainConfig, isValidNetwork, type SupportedNetwork } from "../lib/chainConfig.js";
 import { db } from "@workspace/db";
 import { scansTable } from "@workspace/db";
 import { eq, and, gte, desc } from "drizzle-orm";
@@ -13,10 +14,9 @@ const router: IRouter = Router();
 const ETH_ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 
-// POST /scan — with 24h cache
 router.post("/scan", async (req: Request, res: Response) => {
   const log = req.log;
-  const { address } = req.body as { address?: string };
+  const { address, network: rawNetwork } = req.body as { address?: string; network?: string };
 
   if (!address || typeof address !== "string" || !ETH_ADDRESS_RE.test(address.trim())) {
     res.status(400).json({
@@ -25,11 +25,14 @@ router.post("/scan", async (req: Request, res: Response) => {
     return;
   }
 
-  const normalizedAddress = address.trim().toLowerCase();
-  const network = "ethereum-mainnet";
-  log.info({ address: normalizedAddress }, "Starting scan");
+  const network: SupportedNetwork = (rawNetwork && isValidNetwork(rawNetwork))
+    ? rawNetwork
+    : "ethereum-mainnet";
 
-  // --- Cache lookup (fail-open: if DB errors, continue with live scan) ---
+  const normalizedAddress = address.trim().toLowerCase();
+  log.info({ address: normalizedAddress, network }, "Starting scan");
+
+  // --- Cache lookup (fail-open) ---
   try {
     const cutoff = new Date(Date.now() - CACHE_TTL_MS);
     const [cached] = await db
@@ -52,6 +55,7 @@ router.post("/scan", async (req: Request, res: Response) => {
         implementation: cached.implementation,
         network: cached.network,
         cached: true,
+        quantum_score: cached.quantum_score ?? null,
         slither_raw: cached.slither_results,
         high_risk_snippets: cached.high_risk_snippets,
         security_report: cached.security_report,
@@ -63,15 +67,25 @@ router.post("/scan", async (req: Request, res: Response) => {
     log.warn({ err: dbErr }, "DB cache lookup failed, proceeding with live scan");
   }
 
+  // Get chain config
+  let chainCfg: ReturnType<typeof getChainConfig>;
+  try {
+    chainCfg = getChainConfig(network);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    res.status(503).json({ error: "Server misconfiguration: " + message });
+    return;
+  }
+
   let tmpDir: string | null = null;
 
   try {
-    // 1. Resolve proxy → implementation
-    const implementation = await resolveImplementation(normalizedAddress);
+    // 1. Resolve proxy → implementation (chain-aware RPC)
+    const implementation = await resolveImplementation(normalizedAddress, chainCfg.rpcUrl);
     log.info({ implementation }, "Implementation resolved");
 
-    // 2. Fetch source into temp dir
-    const { tmpDir: dir } = await fetchSource(implementation);
+    // 2. Fetch source (chain-aware chainId)
+    const { tmpDir: dir } = await fetchSource(implementation, chainCfg.chainId);
     tmpDir = dir;
     log.info({ tmpDir }, "Source fetched");
 
@@ -89,7 +103,6 @@ router.post("/scan", async (req: Request, res: Response) => {
     // 6. Clean up temp dir
     await cleanupTmpDir(tmpDir);
     tmpDir = null;
-    log.info({ tmpDir: dir }, "Cleaned up temp directory");
 
     const scanResults: ScanResults = {
       address: normalizedAddress,
@@ -99,11 +112,14 @@ router.post("/scan", async (req: Request, res: Response) => {
       high_risk_snippets: highRiskSnippets,
     };
 
-    // 7. Generate AI audit report — resilient: never block the response if AI fails
+    // 7. Generate AI audit report with PQC scoring
     let securityReport: string;
+    let quantumScore: number | null = null;
     try {
-      securityReport = await generateAuditReport(scanResults);
-      log.info({ address: normalizedAddress }, "AI audit report generated");
+      const auditResult = await generateAuditReport(scanResults);
+      securityReport = auditResult.report;
+      quantumScore = auditResult.quantum_score;
+      log.info({ address: normalizedAddress, quantum_score: quantumScore }, "AI audit report generated");
     } catch (aiErr) {
       const aiMessage = aiErr instanceof Error ? aiErr.message : String(aiErr);
       log.warn({ err: aiErr }, "AI report generation failed, returning raw scan data");
@@ -124,17 +140,19 @@ router.post("/scan", async (req: Request, res: Response) => {
           slither_results: filteredSlither as object,
           high_risk_snippets: highRiskSnippets as object[],
           security_report: securityReport,
+          quantum_score: quantumScore,
         })
         .returning({ id: scansTable.id, created_at: scansTable.created_at });
       log.info({ id: inserted.id }, "Scan persisted to database");
       createdAt = inserted.created_at;
     } catch (dbErr) {
-      log.warn({ err: dbErr }, "Failed to persist scan to database, returning result anyway");
+      log.warn({ err: dbErr }, "Failed to persist scan to database");
     }
 
     res.json({
       ...scanResults,
       cached: false,
+      quantum_score: quantumScore,
       security_report: securityReport,
       created_at: createdAt.toISOString(),
     });
@@ -142,14 +160,10 @@ router.post("/scan", async (req: Request, res: Response) => {
     if (tmpDir) {
       await cleanupTmpDir(tmpDir).catch(() => undefined);
     }
-
     const message = err instanceof Error ? err.message : String(err);
     log.error({ err, address: normalizedAddress }, "Scan failed");
 
-    if (
-      message.includes("No verified source") ||
-      message.includes("Etherscan returned no verified source")
-    ) {
+    if (message.includes("No verified source") || message.includes("Etherscan returned no verified source")) {
       res.status(404).json({ error: message });
       return;
     }
@@ -157,7 +171,6 @@ router.post("/scan", async (req: Request, res: Response) => {
       res.status(503).json({ error: "Server misconfiguration: " + message });
       return;
     }
-
     res.status(500).json({ error: message });
   }
 });

@@ -10,6 +10,7 @@ export const scansTable = pgTable("scans", {
   slither_results: jsonb("slither_results").notNull(),
   high_risk_snippets: jsonb("high_risk_snippets").notNull(),
   security_report: text("security_report").notNull(),
+  quantum_score: integer("quantum_score"),
   created_at: timestamp("created_at").defaultNow().notNull(),
 });
 

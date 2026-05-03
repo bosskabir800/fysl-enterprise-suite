@@ -16,15 +16,26 @@ export const HealthCheckResponse = zod.object({
 });
 
 /**
- * Resolves proxy→implementation via EIP-1967, fetches verified Solidity source from Etherscan, runs Slither static analysis, extracts high-risk snippets, and generates an AI audit report. Results are cached for 24h.
+ * Resolves proxy→implementation via EIP-1967, fetches verified Solidity source from Etherscan V2, runs Slither static analysis, extracts high-risk snippets, generates an AI audit report with quantum resistance scoring. Results are cached per (address, network) pair for 24h.
 
- * @summary Scan an Ethereum contract for vulnerabilities
+ * @summary Scan an Ethereum-compatible contract for vulnerabilities
  */
+export const scanContractBodyNetworkDefault = `ethereum-mainnet`;
+
 export const ScanContractBody = zod.object({
   address: zod
     .string()
-    .describe("Ethereum contract address (0x-prefixed, 40 hex chars)"),
+    .describe(
+      "Ethereum-compatible contract address (0x-prefixed, 40 hex chars)",
+    ),
+  network: zod
+    .enum(["ethereum-mainnet", "base-mainnet", "polygon-mainnet"])
+    .default(scanContractBodyNetworkDefault)
+    .describe("Target chain"),
 });
+
+export const scanContractResponseQuantumScoreMin = 0;
+export const scanContractResponseQuantumScoreMax = 100;
 
 export const ScanContractResponse = zod.object({
   address: zod.string(),
@@ -34,6 +45,14 @@ export const ScanContractResponse = zod.object({
     .boolean()
     .optional()
     .describe("True if this result was served from the cache"),
+  quantum_score: zod
+    .number()
+    .min(scanContractResponseQuantumScoreMin)
+    .max(scanContractResponseQuantumScoreMax)
+    .optional()
+    .describe(
+      "Post-quantum cryptography resistance score (0=vulnerable, 100=fully resistant)",
+    ),
   slither_raw: zod.object({
     results: zod
       .object({
@@ -79,7 +98,9 @@ export const ScanContractResponse = zod.object({
       code: zod.string(),
     }),
   ),
-  security_report: zod.string().describe("AI-generated Markdown audit report"),
+  security_report: zod
+    .string()
+    .describe("AI-generated Markdown audit report with PQC analysis"),
   created_at: zod.coerce.date().optional(),
 });
 
@@ -98,6 +119,9 @@ export const GetRecentScansQueryParams = zod.object({
     .default(getRecentScansQueryLimitDefault),
 });
 
+export const getRecentScansResponseQuantumScoreMin = 0;
+export const getRecentScansResponseQuantumScoreMax = 100;
+
 export const GetRecentScansResponseItem = zod.object({
   id: zod.number(),
   address: zod.string(),
@@ -106,6 +130,11 @@ export const GetRecentScansResponseItem = zod.object({
   high_finding_count: zod.number(),
   medium_finding_count: zod.number(),
   snippet_count: zod.number(),
+  quantum_score: zod
+    .number()
+    .min(getRecentScansResponseQuantumScoreMin)
+    .max(getRecentScansResponseQuantumScoreMax)
+    .optional(),
   created_at: zod.coerce.date(),
 });
 export const GetRecentScansResponse = zod.array(GetRecentScansResponseItem);

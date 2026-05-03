@@ -9,9 +9,23 @@ export interface HealthStatus {
   status: string;
 }
 
+/**
+ * Target chain
+ */
+export type ScanRequestNetwork =
+  (typeof ScanRequestNetwork)[keyof typeof ScanRequestNetwork];
+
+export const ScanRequestNetwork = {
+  "ethereum-mainnet": "ethereum-mainnet",
+  "base-mainnet": "base-mainnet",
+  "polygon-mainnet": "polygon-mainnet",
+} as const;
+
 export interface ScanRequest {
-  /** Ethereum contract address (0x-prefixed, 40 hex chars) */
+  /** Ethereum-compatible contract address (0x-prefixed, 40 hex chars) */
   address: string;
+  /** Target chain */
+  network?: ScanRequestNetwork;
 }
 
 export type SlitherElementSourceMapping = {
@@ -77,9 +91,15 @@ export interface ScanResult {
   network: string;
   /** True if this result was served from the cache */
   cached?: boolean;
+  /**
+   * Post-quantum cryptography resistance score (0=vulnerable, 100=fully resistant)
+   * @minimum 0
+   * @maximum 100
+   */
+  quantum_score?: number;
   slither_raw: SlitherRaw;
   high_risk_snippets: HighRiskSnippet[];
-  /** AI-generated Markdown audit report */
+  /** AI-generated Markdown audit report with PQC analysis */
   security_report: string;
   created_at?: string;
 }
@@ -92,6 +112,11 @@ export interface RecentScan {
   high_finding_count: number;
   medium_finding_count: number;
   snippet_count: number;
+  /**
+   * @minimum 0
+   * @maximum 100
+   */
+  quantum_score?: number;
   created_at: string;
 }
 
