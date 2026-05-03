@@ -10,6 +10,8 @@ servers:
 tags:
   - name: health
     description: Health operations
+  - name: scan
+    description: Smart contract security scanning
 paths:
   /healthz:
     get:
@@ -24,6 +26,52 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+  /scan:
+    post:
+      operationId: scanContract
+      tags: [scan]
+      summary: Scan an Ethereum contract for vulnerabilities
+      description: >
+        Resolves proxy→implementation via EIP-1967, fetches verified Solidity
+        source from Etherscan, runs Slither static analysis, extracts high-risk
+        snippets, and generates an AI audit report.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ScanRequest"
+      responses:
+        "200":
+          description: Scan completed successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScanResult"
+        "400":
+          description: Invalid Ethereum address
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          description: No verified source found on Etherscan
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: Server misconfiguration
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
 components:
   schemas:
     HealthStatus:
@@ -34,3 +82,119 @@ components:
       required:
         - status
 
+    ScanRequest:
+      type: object
+      properties:
+        address:
+          type: string
+          description: Ethereum contract address (0x-prefixed, 40 hex chars)
+          example: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"
+      required:
+        - address
+
+    SlitherElement:
+      type: object
+      properties:
+        name:
+          type: string
+        source_mapping:
+          type: object
+          properties:
+            filename_short:
+              type: string
+            lines:
+              type: array
+              items:
+                type: integer
+      additionalProperties: true
+
+    SlitherDetector:
+      type: object
+      properties:
+        check:
+          type: string
+        impact:
+          type: string
+          enum: [High, Medium, Low, Informational, Optimization]
+        confidence:
+          type: string
+        description:
+          type: string
+        elements:
+          type: array
+          items:
+            $ref: "#/components/schemas/SlitherElement"
+      required:
+        - check
+        - impact
+        - confidence
+        - description
+
+    SlitherRaw:
+      type: object
+      properties:
+        results:
+          type: object
+          properties:
+            detectors:
+              type: array
+              items:
+                $ref: "#/components/schemas/SlitherDetector"
+
+    HighRiskSnippet:
+      type: object
+      properties:
+        type:
+          type: string
+          enum: [delegatecall, ecrecover, admin, upgrade]
+        function:
+          type: string
+        file:
+          type: string
+        line_start:
+          type: integer
+        line_end:
+          type: integer
+        code:
+          type: string
+      required:
+        - type
+        - function
+        - file
+        - line_start
+        - line_end
+        - code
+
+    ScanResult:
+      type: object
+      properties:
+        address:
+          type: string
+        implementation:
+          type: string
+        network:
+          type: string
+        slither_raw:
+          $ref: "#/components/schemas/SlitherRaw"
+        high_risk_snippets:
+          type: array
+          items:
+            $ref: "#/components/schemas/HighRiskSnippet"
+        security_report:
+          type: string
+          description: AI-generated Markdown audit report
+      required:
+        - address
+        - implementation
+        - network
+        - slither_raw
+        - high_risk_snippets
+        - security_report
+
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
+      required:
+        - error

@@ -8,3 +8,79 @@
 export interface HealthStatus {
   status: string;
 }
+
+export interface ScanRequest {
+  /** Ethereum contract address (0x-prefixed, 40 hex chars) */
+  address: string;
+}
+
+export type SlitherElementSourceMapping = {
+  filename_short?: string;
+  lines?: number[];
+};
+
+export interface SlitherElement {
+  name?: string;
+  source_mapping?: SlitherElementSourceMapping;
+  [key: string]: unknown;
+}
+
+export type SlitherDetectorImpact =
+  (typeof SlitherDetectorImpact)[keyof typeof SlitherDetectorImpact];
+
+export const SlitherDetectorImpact = {
+  High: "High",
+  Medium: "Medium",
+  Low: "Low",
+  Informational: "Informational",
+  Optimization: "Optimization",
+} as const;
+
+export interface SlitherDetector {
+  check: string;
+  impact: SlitherDetectorImpact;
+  confidence: string;
+  description: string;
+  elements?: SlitherElement[];
+}
+
+export type SlitherRawResults = {
+  detectors?: SlitherDetector[];
+};
+
+export interface SlitherRaw {
+  results?: SlitherRawResults;
+}
+
+export type HighRiskSnippetType =
+  (typeof HighRiskSnippetType)[keyof typeof HighRiskSnippetType];
+
+export const HighRiskSnippetType = {
+  delegatecall: "delegatecall",
+  ecrecover: "ecrecover",
+  admin: "admin",
+  upgrade: "upgrade",
+} as const;
+
+export interface HighRiskSnippet {
+  type: HighRiskSnippetType;
+  function: string;
+  file: string;
+  line_start: number;
+  line_end: number;
+  code: string;
+}
+
+export interface ScanResult {
+  address: string;
+  implementation: string;
+  network: string;
+  slither_raw: SlitherRaw;
+  high_risk_snippets: HighRiskSnippet[];
+  /** AI-generated Markdown audit report */
+  security_report: string;
+}
+
+export interface ErrorResponse {
+  error: string;
+}

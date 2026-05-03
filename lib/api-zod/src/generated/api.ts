@@ -14,3 +14,66 @@ import * as zod from "zod";
 export const HealthCheckResponse = zod.object({
   status: zod.string(),
 });
+
+/**
+ * Resolves proxy→implementation via EIP-1967, fetches verified Solidity source from Etherscan, runs Slither static analysis, extracts high-risk snippets, and generates an AI audit report.
+
+ * @summary Scan an Ethereum contract for vulnerabilities
+ */
+export const ScanContractBody = zod.object({
+  address: zod
+    .string()
+    .describe("Ethereum contract address (0x-prefixed, 40 hex chars)"),
+});
+
+export const ScanContractResponse = zod.object({
+  address: zod.string(),
+  implementation: zod.string(),
+  network: zod.string(),
+  slither_raw: zod.object({
+    results: zod
+      .object({
+        detectors: zod
+          .array(
+            zod.object({
+              check: zod.string(),
+              impact: zod.enum([
+                "High",
+                "Medium",
+                "Low",
+                "Informational",
+                "Optimization",
+              ]),
+              confidence: zod.string(),
+              description: zod.string(),
+              elements: zod
+                .array(
+                  zod.object({
+                    name: zod.string().optional(),
+                    source_mapping: zod
+                      .object({
+                        filename_short: zod.string().optional(),
+                        lines: zod.array(zod.number()).optional(),
+                      })
+                      .optional(),
+                  }),
+                )
+                .optional(),
+            }),
+          )
+          .optional(),
+      })
+      .optional(),
+  }),
+  high_risk_snippets: zod.array(
+    zod.object({
+      type: zod.enum(["delegatecall", "ecrecover", "admin", "upgrade"]),
+      function: zod.string(),
+      file: zod.string(),
+      line_start: zod.number(),
+      line_end: zod.number(),
+      code: zod.string(),
+    }),
+  ),
+  security_report: zod.string().describe("AI-generated Markdown audit report"),
+});

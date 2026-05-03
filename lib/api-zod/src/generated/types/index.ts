@@ -6,4 +6,15 @@
  * OpenAPI spec version: 0.1.0
  */
 
+export * from "./errorResponse";
 export * from "./healthStatus";
+export * from "./highRiskSnippet";
+export * from "./highRiskSnippetType";
+export * from "./scanRequest";
+export * from "./scanResult";
+export * from "./slitherDetector";
+export * from "./slitherDetectorImpact";
+export * from "./slitherElement";
+export * from "./slitherElementSourceMapping";
+export * from "./slitherRaw";
+export * from "./slitherRawResults";
